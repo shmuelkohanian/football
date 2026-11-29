@@ -86,7 +86,7 @@ function App() {
     const day = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(value('weekday'))
     const hour = Number(value('hour'))
     const isOpen = (day === 0 && hour >= 9) || (day === 1 && hour < 9)
-    const isPreparingSignup = day === 0 && hour >= 5 && hour < 9
+    const isPreparingSignup = day === 0 && hour >= 2 && hour < 9
     const daysUntilBoundary = isOpen ? (day === 1 ? 0 : 1) : (7 - day) % 7
     const boundary = new Date(Date.UTC(Number(value('year')), Number(value('month')) - 1, Number(value('day')) + daysUntilBoundary, 9))
     const weekStart = new Date(Date.UTC(Number(value('year')), Number(value('month')) - 1, Number(value('day')) - day))
