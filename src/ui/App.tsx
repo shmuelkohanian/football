@@ -684,7 +684,7 @@ function App() {
             <div className="weather-forecast" aria-label={`תחזית מזג האוויר למשחק ביום שני ${weatherDate ? formatWeekDate(weatherDate) : ''}`}>
               <div className="weather-heading">
                 <span className="weather-heading-icon" aria-hidden="true">☁</span>
-                <span><strong>תחזית למשחק</strong><small>יום שני {weatherDate ? formatWeekDate(weatherDate) : ''} · 21:00–23:00</small></span>
+                <span><strong>תחזית למשחק</strong><small>יום שני {weatherDate ? formatWeekDate(weatherDate) : ''} · 23:00–21:00</small></span>
               </div>
               {weatherLoading && <p className="weather-message">טוען תחזית…</p>}
               {weatherUnavailable && <p className="weather-message">התחזית לא זמינה כרגע.</p>}
