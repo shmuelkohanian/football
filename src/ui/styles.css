@@ -87,3 +87,11 @@
 .signup-countdown strong{color:var(--green);font-family:'Rubik',sans-serif;font-size:16px;font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:.045em;white-space:nowrap}
 @media(max-width:760px){.signup-countdown{margin-top:15px;padding:8px 12px;gap:8px;font-size:11px}.signup-countdown strong{font-size:15px}}
 @media(max-width:360px){.signup-countdown{gap:7px;padding-inline:10px}.signup-countdown-label{white-space:normal}}
+
+/* Football highlights video in the signup hero. */
+.hero-video-frame{isolation:isolate;background:#10251b}
+.hero-video-frame:before{display:none}
+.hero-video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center 54%;z-index:-2}
+.hero-video-shade{position:absolute;inset:0;z-index:-1;background:linear-gradient(180deg,rgba(8,22,15,.04) 36%,rgba(8,22,15,.5) 100%),linear-gradient(90deg,rgba(8,22,15,.16),transparent 52%,rgba(8,22,15,.08));pointer-events:none}
+@media(max-width:760px){.hero-video{object-position:center}}
+@media(prefers-reduced-motion:reduce){.hero-video{visibility:hidden}.hero-video-frame{background:linear-gradient(140deg,#244c31,#111d19)}}
