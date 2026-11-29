@@ -8,6 +8,88 @@ type AttendanceStatus = 'attended' | 'late' | 'no_show' | 'excused'
 type ManagerMatch = { id: string; week_start: string; status: string; players: Array<Player & { result: string; attendanceStatus: AttendanceStatus | null; goalsInput: string; assistsInput: string }> }
 type LeaderboardRow = { player_id: string; first_name: string; last_name: string; total: number; place: number }
 type LeaderboardSnapshot = { previous_ready: boolean; previous_has_data: boolean; current_has_data: boolean; current_month: string; previous_month: string; current_goals: LeaderboardRow[]; current_assists: LeaderboardRow[]; previous_goals: LeaderboardRow[]; previous_assists: LeaderboardRow[] }
+type WeatherHour = { time: string; temperature: number; weatherCode: number; precipitationProbability: number | null }
+type WeatherForecast = { hours: WeatherHour[] }
+
+const weatherForecastCache = new Map<string, { fetchedAt: number; forecast: WeatherForecast }>()
+const WEATHER_CACHE_DURATION_MS = 60 * 60 * 1000
+
+function getWeatherDescription(code: number) {
+  if (code === 0) return 'בהיר'
+  if (code <= 2) return 'מעונן חלקית'
+  if (code === 3) return 'מעונן'
+  if (code <= 48) return 'ערפל'
+  if (code <= 55) return 'טפטוף'
+  if (code <= 57) return 'טפטוף קופא'
+  if (code <= 65) return 'גשם'
+  if (code <= 67) return 'גשם קופא'
+  if (code <= 77) return 'שלג'
+  if (code <= 82) return 'ממטרים'
+  if (code <= 86) return 'ממטרי שלג'
+  return 'סופת רעמים'
+}
+
+function getWeatherIcon(code: number) {
+  if (code === 0) return '☀'
+  if (code <= 2) return '◐'
+  if (code <= 3) return '☁'
+  if (code <= 48) return '≋'
+  if (code <= 67 || (code >= 80 && code <= 82)) return '☂'
+  if (code <= 77 || code <= 86) return '❄'
+  return '⚡'
+}
+
+async function loadWeatherForecast(date: string): Promise<WeatherForecast> {
+  const cachedForecast = weatherForecastCache.get(date)
+  if (cachedForecast && Date.now() - cachedForecast.fetchedAt < WEATHER_CACHE_DURATION_MS) return cachedForecast.forecast
+  try {
+    const storedForecast = localStorage.getItem(`football-weather-${date}`)
+    if (storedForecast) {
+      const parsed = JSON.parse(storedForecast) as { fetchedAt?: number; forecast?: WeatherForecast }
+      if (typeof parsed.fetchedAt === 'number' && Date.now() - parsed.fetchedAt < WEATHER_CACHE_DURATION_MS && parsed.forecast?.hours?.length === 3) {
+        weatherForecastCache.set(date, { fetchedAt: parsed.fetchedAt, forecast: parsed.forecast })
+        return parsed.forecast
+      }
+      localStorage.removeItem(`football-weather-${date}`)
+    }
+  } catch {
+    // Browsers that block local storage can still use the forecast for this page session.
+  }
+
+  const query = new URLSearchParams({
+    latitude: '32.1722',
+    longitude: '35.0978',
+    hourly: 'temperature_2m,weather_code,precipitation_probability',
+    timezone: 'Asia/Jerusalem',
+    start_date: date,
+    end_date: date,
+  })
+  const response = await fetch(`https://api.open-meteo.com/v1/forecast?${query}`)
+  if (!response.ok) throw new Error('Weather forecast request failed')
+
+  const data = await response.json() as {
+    hourly?: { time?: string[]; temperature_2m?: number[]; weather_code?: number[]; precipitation_probability?: number[] }
+  }
+  const times = data.hourly?.time ?? []
+  const temperatures = data.hourly?.temperature_2m ?? []
+  const weatherCodes = data.hourly?.weather_code ?? []
+  const precipitationProbabilities = data.hourly?.precipitation_probability ?? []
+  const hours = ['21:00', '22:00', '23:00'].flatMap((time) => {
+    const index = times.findIndex((forecastTime) => forecastTime === `${date}T${time}`)
+    if (index < 0 || temperatures[index] == null || weatherCodes[index] == null) return []
+    return [{ time, temperature: Math.round(temperatures[index]), weatherCode: weatherCodes[index], precipitationProbability: precipitationProbabilities[index] ?? null }]
+  })
+  if (hours.length !== 3) throw new Error('Weather forecast hours are incomplete')
+
+  const forecast: WeatherForecast = { hours }
+  weatherForecastCache.set(date, { fetchedAt: Date.now(), forecast })
+  try {
+    localStorage.setItem(`football-weather-${date}`, JSON.stringify({ fetchedAt: Date.now(), forecast }))
+  } catch {
+    // The in-memory cache still prevents repeated requests while the page stays open.
+  }
+  return forecast
+}
 
 function isValidStatInput(value: string) {
   return value === '' || (/^\d+$/.test(value) && Number(value) <= 14)
@@ -69,6 +151,9 @@ const FALLBACK_SIGNUP_CAPACITY = 15
 function App() {
   const live = Boolean(supabase)
   const [now, setNow] = useState(() => new Date())
+  const [weatherForecast, setWeatherForecast] = useState<WeatherForecast | null>(null)
+  const [weatherLoading, setWeatherLoading] = useState(false)
+  const [weatherUnavailable, setWeatherUnavailable] = useState(false)
   const [user, setUser] = useState<User | null>(null)
   const [profile, setProfile] = useState<Profile | null>(null)
   const [players, setPlayers] = useState(initialPlayers)
@@ -140,11 +225,36 @@ function App() {
     return { label: nextSignupBoundary.isOpen ? 'סגירת ההרשמה' : 'פתיחת הרשמה הבאה', date: nextSignupBoundary.date, time: nextSignupBoundary.time }
   }, [registrationOpen, openSignupWeek, nextSignupBoundary])
   const rosterWeek = registrationOpen && openSignupWeek ? openSignupWeek : nextSignupBoundary.weekStart
+  const weatherDate = useMemo(() => {
+    if (!rosterWeek) return null
+    const monday = new Date(`${rosterWeek}T12:00:00Z`)
+    monday.setUTCDate(monday.getUTCDate() + 1)
+    return monday.toISOString().slice(0, 10)
+  }, [rosterWeek])
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 1_000)
     return () => window.clearInterval(timer)
   }, [])
+
+  useEffect(() => {
+    if (!weatherDate) return
+    let active = true
+    setWeatherForecast(null)
+    setWeatherLoading(true)
+    setWeatherUnavailable(false)
+    loadWeatherForecast(weatherDate).then((forecast) => {
+      if (active) setWeatherForecast(forecast)
+    }).catch(() => {
+      if (active) {
+        setWeatherForecast(null)
+        setWeatherUnavailable(true)
+      }
+    }).finally(() => {
+      if (active) setWeatherLoading(false)
+    })
+    return () => { active = false }
+  }, [weatherDate])
 
   useEffect(() => {
     if (registrationOpen || !nextSignupBoundary.isClosingHour) return
@@ -571,6 +681,21 @@ function App() {
               <div className="meta-item"><span className="meta-icon">◷</span><span><small>{displayedSignupBoundary.label}</small><strong>{displayedSignupBoundary.date} · {displayedSignupBoundary.time}</strong></span></div>
               <div className="meta-item"><span className="meta-icon">⌖</span><span><small>מיקום המשחק</small><strong>גינות שומרון</strong></span></div>
             </div>
+            <div className="weather-forecast" aria-label={`תחזית מזג האוויר למשחק ביום שני ${weatherDate ? formatWeekDate(weatherDate) : ''}`}>
+              <div className="weather-heading">
+                <span className="weather-heading-icon" aria-hidden="true">☁</span>
+                <span><strong>תחזית למשחק</strong><small>יום שני {weatherDate ? formatWeekDate(weatherDate) : ''} · 21:00–23:00</small></span>
+              </div>
+              {weatherLoading && <p className="weather-message">טוען תחזית…</p>}
+              {weatherUnavailable && <p className="weather-message">התחזית לא זמינה כרגע.</p>}
+              {weatherForecast && <div className="weather-hours">
+                {weatherForecast.hours.map((hour) => <div className="weather-hour" key={hour.time}>
+                  <span className="weather-hour-time" dir="ltr">{hour.time}</span>
+                  <strong>{hour.temperature}°</strong>
+                  <span className="weather-hour-condition"><i aria-hidden="true">{getWeatherIcon(hour.weatherCode)}</i>{getWeatherDescription(hour.weatherCode)}</span>
+                </div>)}
+              </div>}
+            </div>
             {signupCountdown && <div
               className="signup-countdown"
               role="timer"
@@ -681,7 +806,7 @@ function App() {
       </section>}
 
       {notice && <div className="notice" role="status"><span>{notice}</span><button aria-label="סגירה" onClick={() => setNotice('')}>×</button></div>}
-      <footer className="footer"><span>כדורגל זה יותר ממשחק.</span><span>נפגשים על הדשא <b>·</b> כל שבוע</span></footer>
+      <footer className="footer"><span>כדורגל זה יותר ממשחק.</span><span>נפגשים על הדשא <b>·</b> כל שבוע</span><a className="weather-attribution" href="https://open-meteo.com/" target="_blank" rel="noreferrer">נתוני תחזית: Open-Meteo</a></footer>
 
       {showJoin && <div className="modal-backdrop" role="presentation" onClick={() => setShowJoin(false)}>
         <section className="join-modal" role="dialog" aria-modal="true" aria-labelledby="join-title" onClick={(event) => event.stopPropagation()}>

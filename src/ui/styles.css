@@ -98,3 +98,20 @@
 
 .manager-remove-registration{flex:0 0 auto;margin-inline-start:10px;border:1px solid #e3c9c2;border-radius:5px;background:#f5e9e6;color:#8c574a;padding:6px 10px;font-size:11px;font-weight:600;white-space:nowrap}.manager-remove-registration:hover:not(:disabled){background:#efdbd5}.manager-remove-registration:disabled{opacity:.55;cursor:wait}
 @media(max-width:760px){.manager-remove-registration{grid-column:3 / -1;justify-self:start;margin:0;padding:6px 9px}}
+
+.weather-forecast{margin-top:18px;padding:13px 15px;border:1px solid rgba(220,231,223,.16);border-radius:8px;background:rgba(229,239,226,.055);color:#e8eee8;max-width:510px}
+.weather-heading{display:flex;align-items:center;gap:10px}
+.weather-heading-icon{display:grid;place-items:center;flex:0 0 32px;height:32px;border:1px solid rgba(189,237,116,.24);border-radius:50%;color:var(--green);font-size:18px}
+.weather-heading strong,.weather-heading small{display:block}
+.weather-heading strong{font-size:13px;font-weight:600}
+.weather-heading small{margin-top:2px;color:#aab7ad;font-size:12px}
+.weather-hours{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:12px}
+.weather-hour{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:4px 8px;padding:8px 9px;border:1px solid rgba(220,231,223,.1);border-radius:6px;background:rgba(5,17,11,.16)}
+.weather-hour-time{color:#aab7ad;font-size:12px}
+.weather-hour>strong{justify-self:end;color:#d1f696;font-size:16px;font-weight:600}
+.weather-hour-condition{grid-column:1/-1;display:flex;align-items:center;gap:6px;min-width:0;color:#d8e1d9;font-size:12px}
+.weather-hour-condition i{font-style:normal;color:var(--green);font-size:14px}
+.weather-message{margin:12px 0 0;color:#b6c0b9;font-size:12px}
+.weather-attribution{color:#849089;font-size:10px;text-decoration:underline;text-underline-offset:2px}
+@media(max-width:760px){.weather-forecast{max-width:none;margin-top:15px;padding:12px}.weather-hour{padding:7px 6px;gap:4px 5px}}
+@media(max-width:360px){.weather-hours{gap:5px}.weather-hour{padding:7px 5px}.weather-hour-condition{gap:4px}}
