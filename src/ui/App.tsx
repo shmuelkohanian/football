@@ -102,7 +102,7 @@ function App() {
   const [leaderboardsError, setLeaderboardsError] = useState(false)
   const [busy, setBusy] = useState(false)
 
-  const canRemoveWeeklySignup = profile?.role === 'manager' && profile.status === 'approved' && currentMatchId !== null && (currentMatchStatus === 'signup' || currentMatchStatus === 'selected')
+  const canRemoveWeeklySignup = profile?.role === 'manager' && profile.status === 'approved' && currentMatchId !== null && !registrationOpen && rosterFinalized && currentMatchStatus === 'selected'
   const registeredCount = useMemo(() => players.filter((player) => player.registered).length, [players])
   const selectedPlayers = useMemo(() => players.filter((player) => player.selectionRank != null && player.selectionRank <= signupCapacity).sort((a, b) => a.selectionRank! - b.selectionRank!), [players, signupCapacity])
   const additionalPlayers = useMemo(() => players.filter((player) => player.selectionRank != null && player.selectionRank > signupCapacity).sort((a, b) => a.selectionRank! - b.selectionRank!), [players, signupCapacity])
