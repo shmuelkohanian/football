@@ -75,6 +75,8 @@ function App() {
   const [rosterFinalized, setRosterFinalized] = useState(false)
   const [registered, setRegistered] = useState(true)
   const [registrationOpen, setRegistrationOpen] = useState(true)
+  const [currentMatchId, setCurrentMatchId] = useState<string | null>(null)
+  const [currentMatchStatus, setCurrentMatchStatus] = useState<string | null>(null)
   const [signupCapacity, setSignupCapacity] = useState(FALLBACK_SIGNUP_CAPACITY)
   const [openSignupWeek, setOpenSignupWeek] = useState<string | null>(null)
   const [showJoin, setShowJoin] = useState(false)
@@ -100,6 +102,7 @@ function App() {
   const [leaderboardsError, setLeaderboardsError] = useState(false)
   const [busy, setBusy] = useState(false)
 
+  const canRemoveWeeklySignup = profile?.role === 'manager' && profile.status === 'approved' && currentMatchId !== null && (currentMatchStatus === 'signup' || currentMatchStatus === 'selected')
   const registeredCount = useMemo(() => players.filter((player) => player.registered).length, [players])
   const selectedPlayers = useMemo(() => players.filter((player) => player.selectionRank != null && player.selectionRank <= signupCapacity).sort((a, b) => a.selectionRank! - b.selectionRank!), [players, signupCapacity])
   const additionalPlayers = useMemo(() => players.filter((player) => player.selectionRank != null && player.selectionRank > signupCapacity).sort((a, b) => a.selectionRank! - b.selectionRank!), [players, signupCapacity])
@@ -204,6 +207,8 @@ function App() {
       setPlayers([])
       setRegistered(false)
       setRosterFinalized(false)
+      setCurrentMatchId(null)
+      setCurrentMatchStatus(null)
       return
     }
     let active = true
@@ -211,6 +216,8 @@ function App() {
       setPlayers([])
       setRegistered(false)
       setRosterFinalized(false)
+      setCurrentMatchId(null)
+      setCurrentMatchStatus(null)
       const openResponse = await supabase!.rpc('signup_week_for_now')
       if (!active) return
       if (openResponse.error) {
@@ -228,8 +235,12 @@ function App() {
         setPlayers([])
         setRegistered(false)
         setRosterFinalized(false)
+        setCurrentMatchId(null)
+        setCurrentMatchStatus(null)
         return
       }
+      setCurrentMatchId(match.id)
+      setCurrentMatchStatus(match.status)
       const { data: entries, error: entriesError } = await supabase!.from('match_entries')
         .select('player_id, result, selection_rank, signed_up_at').eq('match_id', match.id).is('cancelled_at', null)
       if (!active) return
@@ -365,8 +376,29 @@ function App() {
     setBusy(true)
     const { error } = await supabase.rpc('set_weekly_signup', { p_join: !registered })
     setBusy(false)
-    if (error) setNotice(error.message.includes('Signup is closed') ? 'ההרשמה נסגרה.' : 'לא הצלחנו לעדכן את ההרשמה.')
+    if (error) setNotice(error.message.includes('Signup is closed') ? 'ההרשמה נסגרה.' : error.message.includes('Signup was removed by a manager') ? 'מנהל ביטל את הרישום שלך לשבוע הזה.' : 'לא הצלחנו לעדכן את ההרשמה.')
     else { setNotice(!registered ? 'נרשמת למשחק השבועי.' : 'ההרשמה שלך בוטלה.'); setRefreshKey((value) => value + 1) }
+  }
+
+  async function removeWeeklySignup(player: Player) {
+    if (!supabase || !currentMatchId || !canRemoveWeeklySignup) return
+    const playerName = `${player.first} ${player.last}`
+    const prompt = registrationOpen
+      ? `לבטל את הרישום של ${playerName} לשבוע הזה? הוא יוסר מהרשימה, לא יופיע בעדכון הנוכחות ולא יוכל להירשם שוב למחזור הזה. ההגרלה תתבצע כרגיל בסגירת ההרשמה.`
+      : `להסיר את ${playerName} מההרכב השבועי? ההגרלה לא תתבצע שוב; הבא בתור יעלה מקום אחד, והשחקן שהוסר לא יופיע בעדכון הנוכחות.`
+    if (!window.confirm(prompt)) return
+    setBusy(true)
+    const { error } = await supabase.rpc('manager_remove_match_signup', {
+      p_match_id: currentMatchId,
+      p_player_id: player.id,
+    })
+    setBusy(false)
+    if (error) {
+      setNotice(error.message.includes('Manager access required') ? 'הפעולה זמינה למנהלים בלבד.' : 'לא הצלחנו להסיר את הרישום. רעננו את העמוד ונסו שוב.')
+      return
+    }
+    setNotice(`הרישום של ${playerName} הוסר מהשבוע.`)
+    setRefreshKey((value) => value + 1)
   }
 
   async function submitAuth(event: FormEvent<HTMLFormElement>) {
@@ -579,6 +611,7 @@ function App() {
                 <span className="player-number">{registrationOpen && index > 0 && player.selectionRank != null && player.selectionRank === rankedOpenPlayers[index - 1]?.selectionRank ? '—' : String(registrationOpen ? (player.selectionRank ?? index + 1) : index + 1).padStart(2, '0')}</span><span className="avatar">{player.first.slice(0, 1)}</span>
                 <strong>{player.first} {player.last}</strong><span className="player-stat">{player.attended} הגעות · {player.late} איחורים · {player.missed} הברזות</span>
                 {player.id === user?.id && <span className="you-badge">אתה</span>}
+                {canRemoveWeeklySignup && <button type="button" className="manager-remove-registration" onClick={() => void removeWeeklySignup(player)} disabled={busy}>ביטול רישום</button>}
               </div>
             ))}
             {!registrationOpen && additionalPlayers.length > 0 && <div className="player-list-divider"><span>נרשמו ולא נבחרו להרכב</span></div>}
@@ -587,6 +620,7 @@ function App() {
                 <span className="player-number">{String(selectedPlayers.length + index + 1).padStart(2, '0')}</span><span className="avatar">{player.first.slice(0, 1)}</span>
                 <strong>{player.first} {player.last}</strong><span className="player-stat">{player.attended} הגעות · {player.late} איחורים · {player.missed} הברזות</span>
                 {player.id === user?.id && <span className="you-badge">אתה</span>}
+                {canRemoveWeeklySignup && <button type="button" className="manager-remove-registration" onClick={() => void removeWeeklySignup(player)} disabled={busy}>ביטול רישום</button>}
               </div>
             ))}
             {registeredCount === 0 && <p className="empty-list">{live && !user && !nextSignupBoundary.isPreparingSignup ? 'התחברו כדי לראות את רשימת הנרשמים.' : registrationOpen ? 'עוד לא נרשמו השבוע. אולי תהיה הראשון?' : nextSignupBoundary.isPreparingSignup ? 'ההרשמה עדיין לא נפתחה.' : 'הבחירה השבועית מתבצעת. הרשימה תוצג כאן.'}</p>}
