@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 12861)
-Total output lines: 675
-
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import type { User } from '@supabase/supabase-js'
 import { supabase } from '../lib/supabase'
@@ -440,7 +437,68 @@ function App() {
   }
 
   function markAttendanceStat(matchId: string, playerId: string, field: 'goalsInput' | 'assistsInput', value: string) {
-    setManagerMatches((current) => current.map((match) => ma…861 tokens truncated…: LeaderboardRow[], metric: 'goals' | 'assists') => (
+    setManagerMatches((current) => current.map((match) => match.id === matchId
+      ? { ...match, players: match.players.map((player) => player.id === playerId ? { ...player, [field]: value } : player) }
+      : match))
+  }
+
+  async function saveAttendance(match: ManagerMatch) {
+    if (!supabase || match.players.length === 0 || match.players.some((player) => player.attendanceStatus === null || ((player.attendanceStatus === 'attended' || player.attendanceStatus === 'late') && (!isValidStatInput(player.goalsInput) || !isValidStatInput(player.assistsInput))))) return
+    setBusy(true)
+    const { error } = await supabase.rpc('save_match_attendance', {
+      p_match_id: match.id,
+      p_attendance: match.players.map((player) => ({
+        player_id: player.id,
+        status: player.attendanceStatus,
+        goals: player.attendanceStatus === 'attended' || player.attendanceStatus === 'late' ? Number(player.goalsInput || 0) : 0,
+        assists: player.attendanceStatus === 'attended' || player.attendanceStatus === 'late' ? Number(player.assistsInput || 0) : 0,
+      })),
+    })
+    setBusy(false)
+    if (error) setNotice('לא הצלחנו לשמור את הנוכחות. נסו שוב.')
+    else { setNotice(`הנוכחות למשחק מ־${formatWeekDate(match.week_start)} נשמרה.`); setRefreshKey((value) => value + 1) }
+  }
+
+  const userIsRegistered = live ? Boolean(user && registered) : registered
+  const displayedPlayerCount = registrationOpen ? registeredCount : selectedPlayers.length
+  const canSignUp = !nextSignupBoundary.isPreparingSignup && (!live || (user !== null && profile?.status === 'approved' && registrationOpen))
+  async function copyWeeklyLineup() {
+    const rankedClosedPlayers = [...players].filter((player) => player.selectionRank != null).sort((a, b) => a.selectionRank! - b.selectionRank!)
+    const selected = rankedClosedPlayers.filter((player) => player.selectionRank! <= signupCapacity)
+    const sixteenth = rankedClosedPlayers.find((player) => player.selectionRank! === signupCapacity + 1)
+    const waiting = rankedClosedPlayers.filter((player) => player.selectionRank! > signupCapacity + 1)
+    const numberedNames = (items: Player[]) => items.map((player, index) => `${index + 1}. ${player.first} ${player.last}`)
+    const lines = [
+      '*ההרכב שנבחר:*',
+      ...numberedNames(selected),
+      '',
+      '*שחקן 16:*',
+      sixteenth ? `${sixteenth.first} ${sixteenth.last}` : 'אין',
+      '',
+      '*רשימת המתנה:*',
+      ...(waiting.length ? numberedNames(waiting) : ['אין']),
+    ].join('\n')
+    try {
+      await navigator.clipboard.writeText(lines)
+    } catch {
+      const textarea = document.createElement('textarea')
+      textarea.value = lines
+      textarea.style.position = 'fixed'
+      textarea.style.opacity = '0'
+      document.body.append(textarea)
+      textarea.select()
+      const copied = document.execCommand('copy')
+      textarea.remove()
+      if (!copied) {
+        setNotice('לא הצלחנו להעתיק את ההרכב.')
+        return
+      }
+    }
+    setNotice('ההרכב השבועי הועתק.')
+  }
+  const attendanceValid = (match: ManagerMatch) => match.players.length > 0 && match.players.every((player) =>
+    player.attendanceStatus !== null && ((player.attendanceStatus !== 'attended' && player.attendanceStatus !== 'late') || (isValidStatInput(player.goalsInput) && isValidStatInput(player.assistsInput))))
+  const renderLeaderboard = (title: string, rows: LeaderboardRow[], metric: 'goals' | 'assists') => (
     <section className="personal-stats-card">
       <div className="personal-stats-card-heading"><span className="personal-stats-icon">{metric === 'goals' ? '⚽' : '✦'}</span><h3>{title}</h3></div>
       {rows.length ? <ol className="personal-stats-list">{rows.map((row) => <li key={row.player_id}><span className="personal-stats-rank">{String(row.place).padStart(2, '0')}</span><strong>{row.first_name} {row.last_name}</strong><span className="personal-stats-total">{row.total} {metric === 'goals' ? 'שערים' : 'בישולים'}</span></li>)}</ol> : <p className="personal-stats-empty">עדיין אין נתונים להצגה.</p>}
