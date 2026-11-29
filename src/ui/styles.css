@@ -95,3 +95,6 @@
 .hero-video-shade{position:absolute;inset:0;z-index:-1;background:linear-gradient(180deg,rgba(8,22,15,.04) 36%,rgba(8,22,15,.5) 100%),linear-gradient(90deg,rgba(8,22,15,.16),transparent 52%,rgba(8,22,15,.08));pointer-events:none}
 @media(max-width:760px){.hero-video{object-position:center}}
 @media(prefers-reduced-motion:reduce){.hero-video{visibility:hidden}.hero-video-frame{background:linear-gradient(140deg,#244c31,#111d19)}}
+
+.manager-remove-registration{flex:0 0 auto;margin-inline-start:10px;border:1px solid #e3c9c2;border-radius:5px;background:#f5e9e6;color:#8c574a;padding:6px 10px;font-size:11px;font-weight:600;white-space:nowrap}.manager-remove-registration:hover:not(:disabled){background:#efdbd5}.manager-remove-registration:disabled{opacity:.55;cursor:wait}
+@media(max-width:760px){.manager-remove-registration{grid-column:3 / -1;justify-self:start;margin:0;padding:6px 9px}}
