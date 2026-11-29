@@ -80,10 +80,10 @@ begin
       from monthly_scores
     )
     select
-      coalesce((select jsonb_agg(jsonb_build_object('player_id', r.player_id, 'first_name', r.first_name, 'last_name', r.last_name, 'total', r.total, 'place', r.place) order by r.place, r.last_name, r.first_name) from ranked r where r.period = 'current' and r.category = 'goals' and r.place <= 10), '[]'::jsonb),
-      coalesce((select jsonb_agg(jsonb_build_object('player_id', r.player_id, 'first_name', r.first_name, 'last_name', r.last_name, 'total', r.total, 'place', r.place) order by r.place, r.last_name, r.first_name) from ranked r where r.period = 'current' and r.category = 'assists' and r.place <= 10), '[]'::jsonb),
-      coalesce((select jsonb_agg(jsonb_build_object('player_id', r.player_id, 'first_name', r.first_name, 'last_name', r.last_name, 'total', r.total, 'place', r.place) order by r.place, r.last_name, r.first_name) from ranked r where r.period = 'previous' and r.category = 'goals' and r.place <= 3), '[]'::jsonb),
-      coalesce((select jsonb_agg(jsonb_build_object('player_id', r.player_id, 'first_name', r.first_name, 'last_name', r.last_name, 'total', r.total, 'place', r.place) order by r.place, r.last_name, r.first_name) from ranked r where r.period = 'previous' and r.category = 'assists' and r.place <= 3), '[]'::jsonb)
+      coalesce((select jsonb_agg(jsonb_build_object('player_id', r.player_id, 'first_name', r.first_name, 'last_name', r.last_name, 'total', r.total, 'place', r.place) order by r.place, r.last_name, r.first_name) from ranked r where r.period = 'current' and r.category = 'goals' and r.total > 0 and r.place <= 10), '[]'::jsonb),
+      coalesce((select jsonb_agg(jsonb_build_object('player_id', r.player_id, 'first_name', r.first_name, 'last_name', r.last_name, 'total', r.total, 'place', r.place) order by r.place, r.last_name, r.first_name) from ranked r where r.period = 'current' and r.category = 'assists' and r.total > 0 and r.place <= 10), '[]'::jsonb),
+      coalesce((select jsonb_agg(jsonb_build_object('player_id', r.player_id, 'first_name', r.first_name, 'last_name', r.last_name, 'total', r.total, 'place', r.place) order by r.place, r.last_name, r.first_name) from ranked r where r.period = 'previous' and r.category = 'goals' and r.total > 0 and r.place <= 3), '[]'::jsonb),
+      coalesce((select jsonb_agg(jsonb_build_object('player_id', r.player_id, 'first_name', r.first_name, 'last_name', r.last_name, 'total', r.total, 'place', r.place) order by r.place, r.last_name, r.first_name) from ranked r where r.period = 'previous' and r.category = 'assists' and r.total > 0 and r.place <= 3), '[]'::jsonb)
     into v_current_goals, v_current_assists, v_previous_goals, v_previous_assists;
   end if;
 
