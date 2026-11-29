@@ -66,3 +66,12 @@
 
 .copy-roster-button{display:inline-flex;align-items:center;justify-content:center;min-height:42px;margin:0;padding:9px 14px;border:1px solid #b9cbb1;border-radius:6px;background:#e5eddf;color:#36563b;font-size:12px;font-weight:600;white-space:nowrap;transition:background .15s,transform .15s}.copy-roster-button:hover{background:#d9e8d0;transform:translateY(-1px)}.copy-roster-button:focus-visible{outline:3px solid rgba(74,119,70,.35);outline-offset:2px}
 @media(max-width:760px){.hero-actions{gap:10px;flex-wrap:wrap}.copy-roster-button{padding-inline:11px;font-size:11px}}
+
+
+/* Countdown shown only during Sunday roster preparation, 02:00–09:00. */
+.signup-countdown{display:inline-flex;align-items:center;gap:10px;margin-top:18px;padding:9px 14px;border:1px solid rgba(189,237,116,.24);border-radius:999px;background:rgba(218,239,213,.055);color:#c7d3c9;font-size:12px;line-height:1.2;box-shadow:inset 0 1px 0 rgba(255,255,255,.025)}
+.signup-countdown-icon{display:grid;place-items:center;width:24px;height:24px;flex:0 0 24px;border:1px solid rgba(189,237,116,.3);border-radius:50%;color:var(--green);font-size:15px}
+.signup-countdown-label{white-space:nowrap}
+.signup-countdown strong{color:var(--green);font-family:'Rubik',sans-serif;font-size:16px;font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:.045em;white-space:nowrap}
+@media(max-width:760px){.signup-countdown{margin-top:15px;padding:8px 12px;gap:8px;font-size:11px}.signup-countdown strong{font-size:15px}}
+@media(max-width:360px){.signup-countdown{gap:7px;padding-inline:10px}.signup-countdown-label{white-space:normal}}
