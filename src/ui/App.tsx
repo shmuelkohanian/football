@@ -13,6 +13,31 @@ function isValidStatInput(value: string) {
   return value === '' || (/^\d+$/.test(value) && Number(value) <= 14)
 }
 
+function getJerusalemTimestamp(week: string, hour: number) {
+  const [year, month, day] = week.split('-').map(Number)
+  const desiredLocalAsUtc = Date.UTC(year, month - 1, day, hour)
+  let timestamp = desiredLocalAsUtc
+  const formatter = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Jerusalem',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  })
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const parts = formatter.formatToParts(new Date(timestamp))
+    const value = (type: string) => Number(parts.find((part) => part.type === type)?.value)
+    const renderedLocalAsUtc = Date.UTC(value('year'), value('month') - 1, value('day'), value('hour'), value('minute'), value('second'))
+    timestamp += desiredLocalAsUtc - renderedLocalAsUtc
+  }
+
+  return timestamp
+}
+
 function formatWeekDate(week: string | null, offsetDays = 0) {
   if (!week) return ''
   const date = new Date(`${week}T12:00:00Z`)
@@ -95,6 +120,16 @@ function App() {
     const formattedDate = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', day: '2-digit', month: '2-digit', year: 'numeric' }).format(boundary)
     return { isOpen, isPreparingSignup, isClosingHour: day === 1 && hour === 9, date: formattedDate, weekStart: cycleWeekStart }
   }, [now])
+  const signupCountdown = useMemo(() => {
+    if (!nextSignupBoundary.isPreparingSignup) return null
+    const target = getJerusalemTimestamp(nextSignupBoundary.weekStart, 9)
+    const totalSeconds = Math.max(0, Math.floor((target - now.getTime()) / 1000))
+    const hours = String(Math.floor(totalSeconds / 3600)).padStart(2, '0')
+    const minutes = String(Math.floor((totalSeconds % 3600) / 60)).padStart(2, '0')
+    const seconds = String(totalSeconds % 60).padStart(2, '0')
+    return { value: hours + ':' + minutes + ':' + seconds, hours, minutes, seconds }
+  }, [nextSignupBoundary.isPreparingSignup, nextSignupBoundary.weekStart, now])
+
   const displayedSignupBoundary = useMemo(() => {
     if (registrationOpen && openSignupWeek) return { label: 'סגירת ההרשמה', date: formatWeekDate(openSignupWeek, 1) }
     if (!registrationOpen && nextSignupBoundary.isOpen) return { label: 'פתיחת הרשמה הבאה', date: formatWeekDate(nextSignupBoundary.weekStart, 7) }
@@ -103,7 +138,7 @@ function App() {
   const rosterWeek = registrationOpen && openSignupWeek ? openSignupWeek : nextSignupBoundary.weekStart
 
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(new Date()), 60_000)
+    const timer = window.setInterval(() => setNow(new Date()), 1_000)
     return () => window.clearInterval(timer)
   }, [])
 
@@ -503,6 +538,15 @@ function App() {
               <div className="meta-item"><span className="meta-icon">◷</span><span><small>{displayedSignupBoundary.label}</small><strong>{displayedSignupBoundary.date} · 09:00</strong></span></div>
               <div className="meta-item"><span className="meta-icon">⌖</span><span><small>מיקום המשחק</small><strong>גינות שומרון</strong></span></div>
             </div>
+            {signupCountdown && <div
+              className="signup-countdown"
+              role="timer"
+              aria-label={`ההרשמה נפתחת בעוד ${signupCountdown.hours} שעות, ${signupCountdown.minutes} דקות ו־${signupCountdown.seconds} שניות`}
+            >
+              <span className="signup-countdown-icon" aria-hidden="true">◷</span>
+              <span className="signup-countdown-label">ההרשמה נפתחת בעוד</span>
+              <strong dir="ltr">{signupCountdown.value}</strong>
+            </div>}
             <div className="hero-actions">
               <button className={`button button-primary ${userIsRegistered ? 'button-registered' : ''}`} onClick={() => { if (canSignUp) void toggleSignup(); else if (nextSignupBoundary.isPreparingSignup) return; else if (live && !user) openAuth('login'); else setNotice(profile?.status === 'pending' ? 'בקשת ההצטרפות ממתינה לאישור מנהל.' : profile?.status === 'rejected' ? 'בקשת ההצטרפות נדחתה. פנו למנהל המועדון.' : 'ההרשמה נסגרה.') }} disabled={busy || nextSignupBoundary.isPreparingSignup}>
                 {busy ? 'שומרים…' : nextSignupBoundary.isPreparingSignup ? 'ההרשמה תיפתח ב־09:00' : live && !user ? 'התחברות להרשמה' : live && profile?.status === 'pending' ? 'ממתין לאישור מנהל' : live && profile?.status === 'rejected' ? 'הבקשה נדחתה' : live && !registrationOpen ? 'ההרשמה נסגרה' : userIsRegistered ? '✓  נרשמת למשחק' : 'הרשמה למשחק'}
