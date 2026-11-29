@@ -111,10 +111,11 @@ function App() {
     const day = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(value('weekday'))
     const hour = Number(value('hour'))
     const isOpen = (day === 0 && hour >= 9) || (day === 1 && hour < 9)
-    const isPreparingSignup = day === 0 && hour >= 2 && hour < 9
+    const isPreparingSignup = (day === 6 && hour >= 21) || (day === 0 && hour < 9)
     const daysUntilBoundary = isOpen ? (day === 1 ? 0 : 1) : (7 - day) % 7
     const boundary = new Date(Date.UTC(Number(value('year')), Number(value('month')) - 1, Number(value('day')) + daysUntilBoundary, 9))
     const weekStart = new Date(Date.UTC(Number(value('year')), Number(value('month')) - 1, Number(value('day')) - day))
+    if (day === 6 && isPreparingSignup) weekStart.setUTCDate(weekStart.getUTCDate() + 7)
     if (day === 0 && hour < 9 && !isPreparingSignup) weekStart.setUTCDate(weekStart.getUTCDate() - 7)
     const cycleWeekStart = `${weekStart.getUTCFullYear()}-${String(weekStart.getUTCMonth() + 1).padStart(2, '0')}-${String(weekStart.getUTCDate()).padStart(2, '0')}`
     const formattedDate = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', day: '2-digit', month: '2-digit', year: 'numeric' }).format(boundary)
