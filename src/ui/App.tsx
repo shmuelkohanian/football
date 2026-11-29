@@ -86,13 +86,14 @@ function App() {
     const day = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(value('weekday'))
     const hour = Number(value('hour'))
     const isOpen = (day === 0 && hour >= 9) || (day === 1 && hour < 9)
+    const isPreparingSignup = day === 0 && hour >= 5 && hour < 9
     const daysUntilBoundary = isOpen ? (day === 1 ? 0 : 1) : (7 - day) % 7
     const boundary = new Date(Date.UTC(Number(value('year')), Number(value('month')) - 1, Number(value('day')) + daysUntilBoundary, 9))
     const weekStart = new Date(Date.UTC(Number(value('year')), Number(value('month')) - 1, Number(value('day')) - day))
-    if (day === 0 && hour < 9) weekStart.setUTCDate(weekStart.getUTCDate() - 7)
+    if (day === 0 && hour < 9 && !isPreparingSignup) weekStart.setUTCDate(weekStart.getUTCDate() - 7)
     const cycleWeekStart = `${weekStart.getUTCFullYear()}-${String(weekStart.getUTCMonth() + 1).padStart(2, '0')}-${String(weekStart.getUTCDate()).padStart(2, '0')}`
     const formattedDate = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', day: '2-digit', month: '2-digit', year: 'numeric' }).format(boundary)
-    return { isOpen, isClosingHour: day === 1 && hour === 9, date: formattedDate, weekStart: cycleWeekStart }
+    return { isOpen, isPreparingSignup, isClosingHour: day === 1 && hour === 9, date: formattedDate, weekStart: cycleWeekStart }
   }, [now])
   const displayedSignupBoundary = useMemo(() => {
     if (registrationOpen && openSignupWeek) return { label: 'סגירת ההרשמה', date: formatWeekDate(openSignupWeek, 1) }
@@ -171,6 +172,9 @@ function App() {
     }
     let active = true
     async function loadWeek() {
+      setPlayers([])
+      setRegistered(false)
+      setRosterFinalized(false)
       const openResponse = await supabase!.rpc('signup_week_for_now')
       if (!active) return
       if (openResponse.error) {
@@ -196,8 +200,8 @@ function App() {
       if (entriesError || !entries) return
       setRegistered(entries.some((entry) => entry.player_id === user!.id))
       const selectionComplete = match.status !== 'signup'
-      setRosterFinalized(match.status === 'selected' || match.status === 'completed')
-      const visibleEntries = openWeek ? entries : selectionComplete ? entries : []
+      setRosterFinalized(!nextSignupBoundary.isPreparingSignup && (match.status === 'selected' || match.status === 'completed'))
+      const visibleEntries = openWeek ? entries : nextSignupBoundary.isPreparingSignup ? [] : selectionComplete ? entries : []
       const ids = visibleEntries.map((entry) => entry.player_id)
       if (!ids.length) {
         setPlayers([])
@@ -421,7 +425,7 @@ function App() {
 
   const userIsRegistered = live ? Boolean(user && registered) : registered
   const displayedPlayerCount = registrationOpen ? registeredCount : selectedPlayers.length
-  const canSignUp = !live || (user !== null && profile?.status === 'approved' && registrationOpen)
+  const canSignUp = !nextSignupBoundary.isPreparingSignup && (!live || (user !== null && profile?.status === 'approved' && registrationOpen))
   async function copyWeeklyLineup() {
     const rankedClosedPlayers = [...players].filter((player) => player.selectionRank != null).sort((a, b) => a.selectionRank! - b.selectionRank!)
     const selected = rankedClosedPlayers.filter((player) => player.selectionRank! <= signupCapacity)
@@ -492,7 +496,7 @@ function App() {
       {!showManager && !showStats && <>
         <section className="hero" id="home">
           <div className="hero-copy">
-            <div className="eyebrow"><span className="live-dot" /> {registrationOpen ? 'ההרשמה פתוחה עכשיו' : 'ההרשמה השבועית נסגרה'}</div>
+            <div className="eyebrow"><span className="live-dot" /> {registrationOpen ? 'ההרשמה פתוחה עכשיו' : nextSignupBoundary.isPreparingSignup ? 'ההרשמה נפתחת היום ב־09:00' : 'ההרשמה השבועית נסגרה'}</div>
             <h1>נתראה<br /><em>על הדשא.</em></h1>
             <p className="intro">משחק טוב מתחיל בקבוצה טובה. שריינו מקום למשחק השבועי שלנו.</p>
             <div className="hero-meta">
@@ -500,8 +504,8 @@ function App() {
               <div className="meta-item"><span className="meta-icon">⌖</span><span><small>מיקום המשחק</small><strong>גינות שומרון</strong></span></div>
             </div>
             <div className="hero-actions">
-              <button className={`button button-primary ${userIsRegistered ? 'button-registered' : ''}`} onClick={() => { if (canSignUp) void toggleSignup(); else if (live && !user) openAuth('login'); else setNotice(profile?.status === 'pending' ? 'בקשת ההצטרפות ממתינה לאישור מנהל.' : profile?.status === 'rejected' ? 'בקשת ההצטרפות נדחתה. פנו למנהל המועדון.' : 'ההרשמה נסגרה.') }} disabled={busy}>
-                {busy ? 'שומרים…' : live && !user ? 'התחברות להרשמה' : live && profile?.status === 'pending' ? 'ממתין לאישור מנהל' : live && profile?.status === 'rejected' ? 'הבקשה נדחתה' : live && !registrationOpen ? 'ההרשמה נסגרה' : userIsRegistered ? '✓  נרשמת למשחק' : 'הרשמה למשחק'}
+              <button className={`button button-primary ${userIsRegistered ? 'button-registered' : ''}`} onClick={() => { if (canSignUp) void toggleSignup(); else if (nextSignupBoundary.isPreparingSignup) return; else if (live && !user) openAuth('login'); else setNotice(profile?.status === 'pending' ? 'בקשת ההצטרפות ממתינה לאישור מנהל.' : profile?.status === 'rejected' ? 'בקשת ההצטרפות נדחתה. פנו למנהל המועדון.' : 'ההרשמה נסגרה.') }} disabled={busy || nextSignupBoundary.isPreparingSignup}>
+                {busy ? 'שומרים…' : nextSignupBoundary.isPreparingSignup ? 'ההרשמה תיפתח ב־09:00' : live && !user ? 'התחברות להרשמה' : live && profile?.status === 'pending' ? 'ממתין לאישור מנהל' : live && profile?.status === 'rejected' ? 'הבקשה נדחתה' : live && !registrationOpen ? 'ההרשמה נסגרה' : userIsRegistered ? '✓  נרשמת למשחק' : 'הרשמה למשחק'}
               </button>
               {userIsRegistered && registrationOpen && <button className="text-button" onClick={toggleSignup}>ביטול הרשמה</button>}
               {!registrationOpen && rosterFinalized && profile?.status === 'approved' && profile.role === 'manager' && selectedPlayers.length > 0 && <button type="button" className="copy-roster-button" onClick={() => void copyWeeklyLineup()}>העתק הרכב שבועי</button>}
@@ -520,10 +524,10 @@ function App() {
         <section className="signup-panel" aria-label="מצב ההרשמה">
           <div className="signup-summary">
             <div><span className="section-kicker">ההרשמה השבועית</span><h2>{registrationOpen ? 'מי עולה למגרש?' : `ההרכב השבועי ${formatWeekDate(rosterWeek, 1)}`}</h2></div>
-            <div className="spots"><strong>{String(displayedPlayerCount).padStart(2, '0')}</strong><span>{registrationOpen ? 'נרשמו' : 'נבחרו'}<br />עד עכשיו</span><i /> <span className="spots-total">{signupCapacity}<br />מקומות בהרכב</span></div>
+            <div className="spots"><strong>{String(displayedPlayerCount).padStart(2, '0')}</strong><span>{registrationOpen || nextSignupBoundary.isPreparingSignup ? 'נרשמו' : 'נבחרו'}<br />עד עכשיו</span><i /> <span className="spots-total">{signupCapacity}<br />מקומות בהרכב</span></div>
           </div>
           <div className="progress-track"><span style={{ width: `${Math.min(100, displayedPlayerCount / signupCapacity * 100)}%` }} /></div>
-          <div className="list-heading"><h3>{registrationOpen ? 'העדיפות כרגע' : 'ההרכב שנבחר'}</h3><span>{registrationOpen ? 'דירוג לפי היסטוריית הגעה והיעדרות · שוויון יוכרע בהגרלה בסגירה' : 'ההרכב והמשך רשימת הנרשמים'}</span></div>
+          <div className="list-heading"><h3>{registrationOpen ? 'העדיפות כרגע' : nextSignupBoundary.isPreparingSignup ? 'ההרשמה תיפתח ב־09:00' : 'ההרכב שנבחר'}</h3><span>{registrationOpen ? 'דירוג לפי היסטוריית הגעה והיעדרות · שוויון יוכרע בהגרלה בסגירה' : nextSignupBoundary.isPreparingSignup ? 'הרשימה תתעדכן עם פתיחת ההרשמה' : 'ההרכב והמשך רשימת הנרשמים'}</span></div>
           <div className="player-list">
             {(registrationOpen ? rankedOpenPlayers : selectedPlayers).map((player, index) => (
               <div className="player-row" key={player.id}>
@@ -540,9 +544,9 @@ function App() {
                 {player.id === user?.id && <span className="you-badge">אתה</span>}
               </div>
             ))}
-            {registeredCount === 0 && <p className="empty-list">{live && !user ? 'התחברו כדי לראות את רשימת הנרשמים.' : registrationOpen ? 'עוד לא נרשמו השבוע. אולי תהיה הראשון?' : 'הבחירה השבועית מתבצעת. הרשימה תוצג כאן.'}</p>}
+            {registeredCount === 0 && <p className="empty-list">{live && !user && !nextSignupBoundary.isPreparingSignup ? 'התחברו כדי לראות את רשימת הנרשמים.' : registrationOpen ? 'עוד לא נרשמו השבוע. אולי תהיה הראשון?' : nextSignupBoundary.isPreparingSignup ? 'ההרשמה עדיין לא נפתחה.' : 'הבחירה השבועית מתבצעת. הרשימה תוצג כאן.'}</p>}
           </div>
-          <div className="selection-note"><span className="info-mark">i</span><p>כל השחקנים יכולים להירשם עד סגירת ההרשמה. אז ייקבעו {signupCapacity} שחקני ההרכב לפי היסטוריית ההשתתפות בשמונת השבועות האחרונים, ושאר הנרשמים יוצגו בהמשך הרשימה.</p></div>
+          {!nextSignupBoundary.isPreparingSignup && <div className="selection-note"><span className="info-mark">i</span><p>כל השחקנים יכולים להירשם עד סגירת ההרשמה. אז ייקבעו {signupCapacity} שחקני ההרכב לפי היסטוריית ההשתתפות בשמונת השבועות האחרונים, ושאר הנרשמים יוצגו בהמשך הרשימה.</p></div>}
         </section>
       </>}
 
