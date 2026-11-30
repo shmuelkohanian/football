@@ -4,7 +4,7 @@ import { supabase } from '../lib/supabase'
 
 type Player = { id: string; first: string; last: string; attended: number; late: number; missed: number; registered: boolean; selectionRank?: number | null; signupTime?: string }
 type Profile = { id: string; first_name: string; last_name: string; status: 'pending' | 'approved' | 'rejected'; role: 'player' | 'manager' }
-type AttendanceStatus = 'attended' | 'late' | 'no_show' | 'excused'
+type AttendanceStatus = 'attended' | 'late' | 'player_16' | 'no_show' | 'excused'
 type ManagerMatch = { id: string; week_start: string; status: string; players: Array<Player & { result: string; attendanceStatus: AttendanceStatus | null; goalsInput: string; assistsInput: string }> }
 type LeaderboardRow = { player_id: string; first_name: string; last_name: string; total: number; place: number }
 type LeaderboardSnapshot = { previous_ready: boolean; previous_has_data: boolean; current_has_data: boolean; current_month: string; previous_month: string; current_goals: LeaderboardRow[]; current_assists: LeaderboardRow[]; previous_goals: LeaderboardRow[]; previous_assists: LeaderboardRow[] }
@@ -585,15 +585,15 @@ function App() {
   }
 
   async function saveAttendance(match: ManagerMatch) {
-    if (!supabase || match.players.length === 0 || match.players.some((player) => player.attendanceStatus === null || ((player.attendanceStatus === 'attended' || player.attendanceStatus === 'late') && (!isValidStatInput(player.goalsInput) || !isValidStatInput(player.assistsInput))))) return
+    if (!supabase || match.players.length === 0 || match.players.some((player) => player.attendanceStatus === null || ((player.attendanceStatus === 'attended' || player.attendanceStatus === 'late' || player.attendanceStatus === 'player_16') && (!isValidStatInput(player.goalsInput) || !isValidStatInput(player.assistsInput))))) return
     setBusy(true)
     const { error } = await supabase.rpc('save_match_attendance', {
       p_match_id: match.id,
       p_attendance: match.players.map((player) => ({
         player_id: player.id,
         status: player.attendanceStatus,
-        goals: player.attendanceStatus === 'attended' || player.attendanceStatus === 'late' ? Number(player.goalsInput || 0) : 0,
-        assists: player.attendanceStatus === 'attended' || player.attendanceStatus === 'late' ? Number(player.assistsInput || 0) : 0,
+        goals: player.attendanceStatus === 'attended' || player.attendanceStatus === 'late' || player.attendanceStatus === 'player_16' ? Number(player.goalsInput || 0) : 0,
+        assists: player.attendanceStatus === 'attended' || player.attendanceStatus === 'late' || player.attendanceStatus === 'player_16' ? Number(player.assistsInput || 0) : 0,
       })),
     })
     setBusy(false)
@@ -639,7 +639,7 @@ function App() {
     setNotice('ההרכב השבועי הועתק.')
   }
   const attendanceValid = (match: ManagerMatch) => match.players.length > 0 && match.players.every((player) =>
-    player.attendanceStatus !== null && ((player.attendanceStatus !== 'attended' && player.attendanceStatus !== 'late') || (isValidStatInput(player.goalsInput) && isValidStatInput(player.assistsInput))))
+    player.attendanceStatus !== null && ((player.attendanceStatus !== 'attended' && player.attendanceStatus !== 'late' && player.attendanceStatus !== 'player_16') || (isValidStatInput(player.goalsInput) && isValidStatInput(player.assistsInput))))
   const renderLeaderboard = (title: string, rows: LeaderboardRow[], metric: 'goals' | 'assists') => (
     <section className="personal-stats-card">
       <div className="personal-stats-card-heading"><span className="personal-stats-icon">{metric === 'goals' ? '⚽' : '✦'}</span><h3>{title}</h3></div>
@@ -771,13 +771,14 @@ function App() {
             return <div className="attendance-match" key={match.id}><h4>{formatWeekDate(match.week_start)} · הנוכחות טרם נשמרה</h4>
               {match.players.length ? <>
                 {match.players.map((player) => {
-                  const statsVisible = player.attendanceStatus === 'attended' || player.attendanceStatus === 'late'
+                  const statsVisible = player.attendanceStatus === 'attended' || player.attendanceStatus === 'late' || player.attendanceStatus === 'player_16'
                   const goalsInvalid = statsVisible && !isValidStatInput(player.goalsInput)
                   const assistsInvalid = statsVisible && !isValidStatInput(player.assistsInput)
                   return <div className="attendance-player" key={player.id}>
                     <div className="manager-row attendance-row"><strong>{player.first} {player.last}</strong><div className="attendance-actions">
                       <button type="button" className={player.attendanceStatus === 'attended' ? 'attendance-choice attendance-attended attendance-active' : 'attendance-choice attendance-attended'} onClick={() => markAttendance(match.id, player.id, 'attended')} disabled={busy} aria-pressed={player.attendanceStatus === 'attended'}>הגיע</button>
                       <button type="button" className={player.attendanceStatus === 'late' ? 'attendance-choice attendance-late attendance-active' : 'attendance-choice attendance-late'} onClick={() => markAttendance(match.id, player.id, 'late')} disabled={busy} aria-pressed={player.attendanceStatus === 'late'}>איחר</button>
+                      <button type="button" className={player.attendanceStatus === 'player_16' ? 'attendance-choice attendance-player-16 attendance-active' : 'attendance-choice attendance-player-16'} onClick={() => markAttendance(match.id, player.id, 'player_16')} disabled={busy} aria-pressed={player.attendanceStatus === 'player_16'}>שחקן 16</button>
                       <button type="button" className={player.attendanceStatus === 'no_show' ? 'attendance-choice attendance-no-show attendance-active' : 'attendance-choice attendance-no-show'} onClick={() => markAttendance(match.id, player.id, 'no_show')} disabled={busy} aria-pressed={player.attendanceStatus === 'no_show'}>הבריז</button>
                       <button type="button" className={player.attendanceStatus === 'excused' ? 'attendance-choice attendance-excused attendance-active' : 'attendance-choice attendance-excused'} onClick={() => markAttendance(match.id, player.id, 'excused')} disabled={busy} aria-pressed={player.attendanceStatus === 'excused'}>חיסור מוצדק</button>
                     </div></div>
