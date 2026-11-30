@@ -115,3 +115,6 @@
 .weather-attribution{color:#849089;font-size:10px;text-decoration:underline;text-underline-offset:2px}
 @media(max-width:760px){.weather-forecast{max-width:none;margin-top:15px;padding:12px}.weather-hour{padding:7px 6px;gap:4px 5px}}
 @media(max-width:360px){.weather-hours{gap:5px}.weather-hour{padding:7px 5px}.weather-hour-condition{gap:4px}}
+
+/* Distinct, calm violet for the 16th-player attendance status. */
+.attendance-player-16{border:1px solid #c9bfdc;background:#eee9f7;color:#62517c}
