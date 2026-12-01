@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import type { User } from '@supabase/supabase-js'
 import { supabase } from '../lib/supabase'
 
-type Player = { id: string; first: string; last: string; attended: number; late: number; missed: number; registered: boolean; selectionRank?: number | null; signupTime?: string }
+type Player = { id: string; first: string; last: string; attended: number; late: number; missed: number; player16?: number; registered: boolean; selectionRank?: number | null; signupTime?: string }
 type Profile = { id: string; first_name: string; last_name: string; status: 'pending' | 'approved' | 'rejected'; role: 'player' | 'manager' }
 type AttendanceStatus = 'attended' | 'late' | 'player_16' | 'no_show' | 'excused'
 type ManagerMatch = { id: string; week_start: string; status: string; players: Array<Player & { result: string; attendanceStatus: AttendanceStatus | null; goalsInput: string; assistsInput: string }> }
@@ -130,6 +130,47 @@ function formatWeekDate(week: string | null, offsetDays = 0) {
 function formatMonthLabel(month: string | undefined) {
   if (!month) return 'טוען…'
   return new Intl.DateTimeFormat('he-IL', { timeZone: 'UTC', month: 'long', year: 'numeric' }).format(new Date(`${month}T12:00:00Z`))
+}
+
+function getPriorityPoints(player: Player) {
+  return player.attended * 0.5 + player.late * 0.75 + player.missed + (player.player16 ?? 0) * 0.25
+}
+
+function formatPriorityPoints(player: Player) {
+  return String(Number(getPriorityPoints(player).toFixed(2))) + ' נק׳'
+}
+
+function PriorityScore({ player }: { player: Player }) {
+  const [open, setOpen] = useState(false)
+  const [pinned, setPinned] = useState(false)
+  const tooltipId = 'priority-details-' + player.id
+  const player16 = player.player16 ?? 0
+
+  return <span className="player-priority" onMouseEnter={() => setOpen(true)} onMouseLeave={() => { if (!pinned) setOpen(false) }} onBlur={(event) => {
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+      setOpen(false)
+      setPinned(false)
+    }
+  }} onKeyDown={(event) => {
+    if (event.key === 'Escape') {
+      setOpen(false)
+      setPinned(false)
+    }
+  }}>
+    <button type="button" className="player-priority-trigger" aria-label={'פירוט ניקוד קדימות: ' + formatPriorityPoints(player)} aria-expanded={open} aria-describedby={open ? tooltipId : undefined} onClick={() => {
+      const nextPinned = !pinned
+      setPinned(nextPinned)
+      setOpen(nextPinned)
+    }}>{formatPriorityPoints(player)}</button>
+    {open && <span id={tooltipId} className="player-priority-popover" role="tooltip">
+      <span className="player-priority-breakdown"><span>הגעות</span><strong>{player.attended}</strong></span>
+      <span className="player-priority-breakdown"><span>איחורים</span><strong>{player.late}</strong></span>
+      <span className="player-priority-breakdown"><span>הברזות</span><strong>{player.missed}</strong></span>
+      <span className="player-priority-breakdown"><span>שחקן 16</span><strong>{player16}</strong></span>
+      <span className="player-priority-divider" aria-hidden="true" />
+      <span className="player-priority-total"><span>סה״כ נק׳</span><strong>{formatPriorityPoints(player)}</strong></span>
+    </span>}
+  </span>
 }
 
 function formatRelativeMonthLabel(now: Date, offset: number) {
@@ -366,7 +407,7 @@ function App() {
       }
       const [profilesResponse, statsResponse] = await Promise.all([
         supabase!.from('profiles').select('id, first_name, last_name').in('id', ids),
-        supabase!.from('player_recent_stats').select('player_id, attended_last_8, late_last_8, no_shows_last_8').in('player_id', ids),
+        supabase!.from('player_recent_stats').select('player_id, attended_last_8, late_last_8, no_shows_last_8, player_16_last_8').in('player_id', ids),
       ])
       if (!active) return
       const stats = new Map((statsResponse.data ?? []).map((row) => [row.player_id, row]))
@@ -388,6 +429,7 @@ function App() {
           attended: playerStats?.attended_last_8 ?? 0,
           late: playerStats?.late_last_8 ?? 0,
           missed: playerStats?.no_shows_last_8 ?? 0,
+          player16: playerStats?.player_16_last_8 ?? 0,
           registered: true,
           selectionRank: entry.selection_rank,
           signupTime: entry.signed_up_at,
@@ -734,7 +776,7 @@ function App() {
             {(registrationOpen ? rankedOpenPlayers : selectedPlayers).map((player, index) => (
               <div className="player-row" key={player.id}>
                 <span className="player-number">{registrationOpen && index > 0 && player.selectionRank != null && player.selectionRank === rankedOpenPlayers[index - 1]?.selectionRank ? '—' : String(registrationOpen ? (player.selectionRank ?? index + 1) : index + 1).padStart(2, '0')}</span><span className="avatar">{player.first.slice(0, 1)}</span>
-                <strong>{player.first} {player.last}</strong><span className="player-stat">{player.attended} הגעות · {player.late} איחורים · {player.missed} הברזות</span>
+                <strong>{player.first} {player.last}</strong><span className="player-stat"><PriorityScore player={player} /></span>
                 {player.id === user?.id && <span className="you-badge">אתה</span>}
                 {canRemoveWeeklySignup && <button type="button" className="manager-remove-registration" onClick={() => void removeWeeklySignup(player)} disabled={busy}>ביטול רישום</button>}
               </div>
