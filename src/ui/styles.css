@@ -135,14 +135,9 @@
 .match-game-heading h3{margin:0;font-size:17px}
 .match-game-live,.match-game-closed{font-size:12px;font-weight:600;border-radius:99px;padding:6px 11px;background:#e4efdc;color:#416843}
 .match-game-closed{background:#e7e9e4;color:#667168}
-.match-game-roster{border:1px solid #dfe5dc;border-radius:8px;background:#fbfcf8;padding:0 18px}
-.match-game-player{min-height:78px;display:flex;align-items:center;justify-content:space-between;gap:18px;border-bottom:1px solid #e0e5dc;padding:12px 0}
-.match-game-player:last-child{border-bottom:0}
-.match-game-player-main{display:flex;align-items:center;gap:14px;min-width:0}
-.match-game-player-main strong{font-size:15px}
-.match-game-rank{color:#7f8c80;font-size:12px;min-width:24px}
-.match-game-totals{color:#65766a;font-size:13px;white-space:nowrap;margin-inline-start:8px}
 .match-game-actions{display:flex;gap:8px;flex-shrink:0}
+.match-game-goal-action{justify-content:flex-start;margin:14px 0}
+.match-game-goal-action .game-event-goal{min-height:44px;padding:10px 22px;font-size:14px}
 .match-game-actions button,.match-event-cancel{border:1px solid #d3ddd0;background:#f6f8f3;border-radius:6px;padding:8px 12px;color:#35483a;font:inherit;font-size:12px;font-weight:600;cursor:pointer}
 .match-game-actions .game-event-goal{background:#e6efdf;border-color:#bed2b4;color:#3f6d42}
 .match-game-actions .game-event-assist{background:#eef0e8}
@@ -156,8 +151,14 @@
 .match-event-description{font-size:14px;font-weight:600;white-space:nowrap}
 .match-event-meta{font-size:12px;color:#78857b}
 .match-event-cancel{margin-inline-start:auto;color:#965c50;background:#f8eeeb;border-color:#e7d4ce}
+.match-event-edit{border:1px solid #cad8c2;background:#edf3e8;border-radius:6px;padding:8px 12px;color:#496c43;font:inherit;font-size:12px;font-weight:600;cursor:pointer}
+.match-event-edit:disabled{opacity:.5;cursor:wait}
 .game-confirm-modal{width:min(100%,420px);background:#f1f2eb;color:#17231c;border-radius:10px;padding:28px;box-shadow:0 30px 100px rgba(0,0,0,.4)}
 .game-confirm-modal h2{font-size:20px;line-height:1.4;margin:0 0 12px}
+.game-event-modal{position:relative;display:flex;flex-direction:column;gap:14px}
+.game-event-modal label{display:flex;flex-direction:column;gap:7px;color:#526258;font-size:13px;font-weight:600}
+.game-event-modal select{min-height:44px;padding:8px 12px;border:1px solid #d3ddd0;border-radius:7px;background:#fbfcf8;color:#17231c;font:inherit}
+.game-event-modal .modal-close{position:absolute;top:12px;left:14px}
 .game-confirm-modal p{font-size:14px;color:#6f7a72;line-height:1.6}
 .game-confirm-actions{display:flex;gap:10px;justify-content:flex-start;margin-top:20px}
-@media(max-width:760px){.match-game-panel{padding:24px 18px;margin-top:28px}.match-game-panel>h2{font-size:25px}.match-game-player{align-items:stretch;flex-direction:column;gap:11px}.match-game-player-main{gap:9px}.match-game-player-main strong{font-size:14px}.match-game-totals{margin-inline-start:auto}.match-game-actions button{flex:1;min-height:42px}.match-game-actions{width:100%}.match-game-history{padding:15px 13px}.match-game-history li{align-items:flex-start;flex-wrap:wrap;gap:5px 10px}.match-event-description{width:100%}.match-event-meta{font-size:11px}.match-event-cancel{margin-inline-start:0;padding:6px 9px}}
+@media(max-width:760px){.match-game-panel{padding:24px 18px;margin-top:28px}.match-game-panel>h2{font-size:25px}.match-game-actions button{flex:1;min-height:42px}.match-game-actions{width:100%}.match-game-goal-action{justify-content:stretch}.match-game-history{padding:15px 13px}.match-game-history li{align-items:flex-start;flex-wrap:wrap;gap:5px 10px}.match-event-description{width:100%}.match-event-meta{font-size:11px}.match-event-cancel{margin-inline-start:0;padding:6px 9px}}

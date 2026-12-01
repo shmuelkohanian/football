@@ -11,9 +11,9 @@ type LeaderboardSnapshot = { previous_ready: boolean; previous_has_data: boolean
 type WeatherHour = { time: string; temperature: number; weatherCode: number; precipitationProbability: number | null }
 type WeatherForecast = { hours: WeatherHour[] }
 type MatchGamePlayer = { player_id: string; first_name: string; last_name: string; rank: number | null; goals: number; assists: number }
-type MatchGameEvent = { id: string; player_id: string; player_name: string; event_type: 'goal' | 'assist'; reported_by: string; created_at: string }
+type MatchGameEvent = { id: string; scorer_id: string; scorer_name: string; assister_id: string | null; assister_name: string | null; event_type: 'goal' | 'assist'; reported_by: string; created_at: string; edited_by?: string | null; edited_at?: string | null }
 type MatchGamePage = { match_id: string | null; week_start: string; status: string; opens_at: string; game_open: boolean; can_report: boolean; is_manager: boolean; players: MatchGamePlayer[]; events: MatchGameEvent[] }
-type PendingGameEvent = { playerId: string; playerName: string; eventType: 'goal' | 'assist'; eventId: string; previousAt: string }
+type PendingGameEvent = { scorerId: string; assisterId: string | null; eventId: string; previousAt: string }
 
 const weatherForecastCache = new Map<string, { fetchedAt: number; forecast: WeatherForecast }>()
 const WEATHER_CACHE_DURATION_MS = 60 * 60 * 1000
@@ -227,6 +227,10 @@ function App() {
   const [gameLoading, setGameLoading] = useState(false)
   const [pendingGameEvent, setPendingGameEvent] = useState<PendingGameEvent | null>(null)
   const [gameActionBusy, setGameActionBusy] = useState(false)
+  const [showGoalEventModal, setShowGoalEventModal] = useState(false)
+  const [goalScorerId, setGoalScorerId] = useState('')
+  const [goalAssisterId, setGoalAssisterId] = useState('')
+  const [editingGameEvent, setEditingGameEvent] = useState<MatchGameEvent | null>(null)
   const [openMemberMenuId, setOpenMemberMenuId] = useState<string | null>(null)
   const [pendingMembers, setPendingMembers] = useState<Profile[]>([])
   const [approvedMembers, setApprovedMembers] = useState<Profile[]>([])
@@ -733,8 +737,8 @@ function App() {
     setGameActionBusy(true)
     const { data, error } = await supabase.rpc('add_match_event', {
       p_match_id: gamePage.match_id,
-      p_player_id: action.playerId,
-      p_event_type: action.eventType,
+      p_scorer_id: action.scorerId,
+      p_assister_id: action.assisterId,
       p_event_id: action.eventId,
       p_confirm_duplicate: confirmDuplicate,
     })
@@ -751,11 +755,43 @@ function App() {
       return
     }
     setPendingGameEvent(null)
+    setShowGoalEventModal(false)
     await refreshGamePage()
   }
 
+  async function saveGoalEvent(confirmDuplicate = false) {
+    if (!goalScorerId) return
+    const event = pendingGameEvent ?? { scorerId: goalScorerId, assisterId: goalAssisterId || null, eventId: crypto.randomUUID(), previousAt: '' }
+    await submitGameEvent(event, confirmDuplicate)
+  }
+
+  async function editGameEvent() {
+    if (!supabase || !editingGameEvent || !goalScorerId) return
+    setGameActionBusy(true)
+    const { error } = await supabase.rpc('edit_match_event', {
+      p_event_id: editingGameEvent.id,
+      p_scorer_id: goalScorerId,
+      p_assister_id: goalAssisterId || null,
+    })
+    setGameActionBusy(false)
+    if (error) setNotice('לא הצלחנו לעדכן את האירוע. ייתכן שהמשחק כבר נסגר.')
+    else {
+      setEditingGameEvent(null)
+      setShowGoalEventModal(false)
+      await refreshGamePage()
+    }
+  }
+
+  function openGoalEvent(event?: MatchGameEvent) {
+    setPendingGameEvent(null)
+    setEditingGameEvent(event ?? null)
+    setGoalScorerId(event?.scorer_id ?? '')
+    setGoalAssisterId(event?.assister_id ?? '')
+    setShowGoalEventModal(true)
+  }
+
   async function cancelGameEvent(event: MatchGameEvent) {
-    if (!supabase || !window.confirm(`לבטל ${event.event_type === 'goal' ? 'את השער' : 'את הבישול'} של ${event.player_name}?`)) return
+    if (!supabase || !window.confirm(`לבטל את השער של ${event.scorer_name}?`)) return
     setGameActionBusy(true)
     const { error } = await supabase.rpc('cancel_match_event', { p_event_id: event.id })
     setGameActionBusy(false)
@@ -822,17 +858,11 @@ function App() {
         {!gameLoading && gamePage && gamePage.status === 'selected' && !gamePage.game_open && <p className="match-game-message">ההרכב נקבע. עדכוני המשחק ייפתחו ביום שני {formatWeekDate(gamePage.week_start, 1)} בשעה 20:45.</p>}
         {!gameLoading && gamePage && (gamePage.status === 'selected' || gamePage.status === 'completed') && <>
           <div className="match-game-heading"><h3>יום שני {formatWeekDate(gamePage.week_start, 1)}</h3><span className={gamePage.game_open ? 'match-game-live' : 'match-game-closed'}>{gamePage.game_open ? 'המשחק פתוח לעדכונים' : 'המשחק הסתיים'}</span></div>
-          {gamePage.players.length ? <div className="match-game-roster">{gamePage.players.map((player) => {
-            const playerName = `${player.first_name} ${player.last_name}`
-            return <article className="match-game-player" key={player.player_id}>
-              <div className="match-game-player-main"><span className="match-game-rank">{String(player.rank ?? '—').padStart(2, '0')}</span><strong>{playerName}</strong><span className="match-game-totals">⚽ {player.goals} · ✦ {player.assists}</span></div>
-              {gamePage.can_report && <div className="match-game-actions"><button type="button" className="game-event-goal" disabled={gameActionBusy} onClick={() => void submitGameEvent({ playerId: player.player_id, playerName, eventType: 'goal', eventId: crypto.randomUUID(), previousAt: '' })}>הוסף שער</button><button type="button" className="game-event-assist" disabled={gameActionBusy} onClick={() => void submitGameEvent({ playerId: player.player_id, playerName, eventType: 'assist', eventId: crypto.randomUUID(), previousAt: '' })}>הוסף בישול</button></div>}
-            </article>
-          })}</div> : <p className="match-game-message">אין נרשמים פעילים למשחק הזה.</p>}
+          {gamePage.can_report && <div className="match-game-actions match-game-goal-action"><button type="button" className="game-event-goal" disabled={gameActionBusy} onClick={() => openGoalEvent()}>נכבש גול</button></div>}
           {!gamePage.can_report && gamePage.game_open && user && <p className="match-game-hint">אפשר לדווח רק מחשבון של שחקן שנרשם למשחק.</p>}
           {!user && gamePage.game_open && <p className="match-game-hint">התחברו עם חשבון שנרשם למשחק כדי להוסיף אירועים.</p>}
           {(gamePage.game_open || gamePage.status === 'completed') && <div className="match-game-history"><div className="list-heading"><h3>אירועי המשחק</h3><span>{gamePage.events.length} אירועים</span></div>
-            {gamePage.events.length ? <ol>{gamePage.events.map((event) => <li key={event.id}><span className="match-event-description">{event.event_type === 'goal' ? 'שער' : 'בישול'} ל{event.player_name}</span><span className="match-event-meta">דווח בשעה {formatEventTime(event.created_at)} על ידי {event.reported_by}</span>{gamePage.is_manager && gamePage.game_open && <button type="button" className="match-event-cancel" disabled={gameActionBusy} onClick={() => void cancelGameEvent(event)}>בטל דיווח</button>}</li>)}</ol> : <p className="match-game-message">עדיין לא נרשמו אירועים.</p>}
+            {gamePage.events.length ? <ol>{gamePage.events.map((event) => <li key={event.id}><span className="match-event-description">{event.event_type === 'assist' ? `בישול של ${event.scorer_name}` : `שער ל${event.scorer_name} · ${event.assister_name ? `בישל ${event.assister_name}` : 'ללא מבשל'}`}</span><span className="match-event-meta">דווח בשעה {formatEventTime(event.created_at)} על ידי {event.reported_by}{event.edited_by ? ` · נערך על ידי ${event.edited_by}` : ''}</span>{gamePage.is_manager && gamePage.game_open && event.event_type === 'goal' && <><button type="button" className="match-event-edit" disabled={gameActionBusy} onClick={() => openGoalEvent(event)}>עריכה</button><button type="button" className="match-event-cancel" disabled={gameActionBusy} onClick={() => void cancelGameEvent(event)}>בטל דיווח</button></>}</li>)}</ol> : <p className="match-game-message">עדיין לא נרשמו אירועים.</p>}
           </div>}
         </>}
       </section>}
@@ -975,7 +1005,8 @@ function App() {
       {notice && <div className="notice" role="status"><span>{notice}</span><button aria-label="סגירה" onClick={() => setNotice('')}>×</button></div>}
       <footer className="footer"><span>כדורגל זה יותר ממשחק.</span><span>נפגשים על הדשא <b>·</b> כל שבוע</span><a className="weather-attribution" href="https://open-meteo.com/" target="_blank" rel="noreferrer">נתוני תחזית: Open-Meteo</a></footer>
 
-      {pendingGameEvent && <div className="modal-backdrop" role="presentation" onClick={() => { if (!gameActionBusy) setPendingGameEvent(null) }}><section className="game-confirm-modal" role="dialog" aria-modal="true" aria-labelledby="game-confirm-title" onClick={(event) => event.stopPropagation()}><h2 id="game-confirm-title">{pendingGameEvent.eventType === 'goal' ? 'לשחקן זה סומן שער' : 'לשחקן זה סומן בישול'} בחצי הדקה האחרונה</h2><p>{pendingGameEvent.playerName} · האירוע הקודם דווח ב־{formatEventTime(pendingGameEvent.previousAt)}.</p><p>האם {pendingGameEvent.eventType === 'goal' ? 'הוא כבש שוב' : 'הוא בישל שוב'}?</p><div className="game-confirm-actions"><button type="button" className="button button-quiet" disabled={gameActionBusy} onClick={() => setPendingGameEvent(null)}>לא</button><button type="button" className="button button-primary" disabled={gameActionBusy} onClick={() => void submitGameEvent(pendingGameEvent, true)}>{gameActionBusy ? 'שומרים…' : 'כן'}</button></div></section></div>}
+      {showGoalEventModal && gamePage && <div className="modal-backdrop" role="presentation" onClick={() => { if (!gameActionBusy) { setShowGoalEventModal(false); setEditingGameEvent(null) } }}><section className="game-confirm-modal game-event-modal" role="dialog" aria-modal="true" aria-labelledby="goal-event-title" onClick={(event) => event.stopPropagation()}><button type="button" className="modal-close" aria-label="סגירה" disabled={gameActionBusy} onClick={() => { setShowGoalEventModal(false); setEditingGameEvent(null) }}>×</button><h2 id="goal-event-title">{editingGameEvent ? 'עריכת אירוע' : 'דיווח על שער'}</h2><label>כבש<select value={goalScorerId} onChange={(event) => setGoalScorerId(event.target.value)}><option value="">בחירת כובש</option>{gamePage.players.map((player) => <option key={player.player_id} value={player.player_id}>{player.first_name} {player.last_name}</option>)}</select></label><label>בישל<select value={goalAssisterId} onChange={(event) => setGoalAssisterId(event.target.value)}><option value="">ללא מבשל</option>{gamePage.players.filter((player) => player.player_id !== goalScorerId).map((player) => <option key={player.player_id} value={player.player_id}>{player.first_name} {player.last_name}</option>)}</select></label><div className="game-confirm-actions"><button type="button" className="button button-quiet" disabled={gameActionBusy} onClick={() => { setShowGoalEventModal(false); setEditingGameEvent(null) }}>ביטול</button><button type="button" className="button button-primary" disabled={gameActionBusy || !goalScorerId} onClick={() => editingGameEvent ? void editGameEvent() : void saveGoalEvent()}>{gameActionBusy ? 'שומרים…' : 'שמור'}</button></div></section></div>}
+      {pendingGameEvent && gamePage && <div className="modal-backdrop" role="presentation" onClick={() => { if (!gameActionBusy) setPendingGameEvent(null) }}><section className="game-confirm-modal" role="dialog" aria-modal="true" aria-labelledby="game-confirm-title" onClick={(event) => event.stopPropagation()}><h2 id="game-confirm-title">לשחקן זה סומן שער בחצי הדקה האחרונה</h2><p>{gamePage.players.find((player) => player.player_id === pendingGameEvent.scorerId)?.first_name} {gamePage.players.find((player) => player.player_id === pendingGameEvent.scorerId)?.last_name} · האירוע הקודם דווח ב־{formatEventTime(pendingGameEvent.previousAt)}.</p><p>האם הוא כבש שוב?</p><div className="game-confirm-actions"><button type="button" className="button button-quiet" disabled={gameActionBusy} onClick={() => setPendingGameEvent(null)}>לא</button><button type="button" className="button button-primary" disabled={gameActionBusy} onClick={() => void saveGoalEvent(true)}>{gameActionBusy ? 'שומרים…' : 'כן'}</button></div></section></div>}
 
       {showJoin && <div className="modal-backdrop" role="presentation" onClick={() => setShowJoin(false)}>
         <section className="join-modal" role="dialog" aria-modal="true" aria-labelledby="join-title" onClick={(event) => event.stopPropagation()}>
