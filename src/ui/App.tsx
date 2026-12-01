@@ -163,10 +163,10 @@ function PriorityScore({ player }: { player: Player }) {
       setOpen(nextPinned)
     }}>{formatPriorityPoints(player)}</button>
     {open && <span id={tooltipId} className="player-priority-popover" role="tooltip">
-      <span className="player-priority-breakdown"><span>הגעות</span><strong>{player.attended}</strong></span>
-      <span className="player-priority-breakdown"><span>איחורים</span><strong>{player.late}</strong></span>
-      <span className="player-priority-breakdown"><span>הברזות</span><strong>{player.missed}</strong></span>
-      <span className="player-priority-breakdown"><span>שחקן 16</span><strong>{player16}</strong></span>
+      <span className="player-priority-breakdown"><span>הגעות (0.5)</span><strong>{player.attended}</strong></span>
+      <span className="player-priority-breakdown"><span>איחורים (0.75)</span><strong>{player.late}</strong></span>
+      <span className="player-priority-breakdown"><span>הברזות (1)</span><strong>{player.missed}</strong></span>
+      <span className="player-priority-breakdown"><span>שחקן 16 (0.25)</span><strong>{player16}</strong></span>
       <span className="player-priority-divider" aria-hidden="true" />
       <span className="player-priority-total"><span>סה״כ נק׳</span><strong>{formatPriorityPoints(player)}</strong></span>
     </span>}
