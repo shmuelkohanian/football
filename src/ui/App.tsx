@@ -275,6 +275,15 @@ function App() {
     return { label: nextSignupBoundary.isOpen ? 'סגירת ההרשמה' : 'פתיחת הרשמה הבאה', date: nextSignupBoundary.date, time: nextSignupBoundary.time }
   }, [registrationOpen, openSignupWeek, nextSignupBoundary])
   const rosterWeek = registrationOpen && openSignupWeek ? openSignupWeek : nextSignupBoundary.weekStart
+  const gamePageWeek = useMemo(() => {
+    const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Jerusalem', weekday: 'short', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' }).formatToParts(now)
+    const value = (type: string) => parts.find((part) => part.type === type)?.value ?? ''
+    const day = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(value('weekday'))
+    const hour = Number(value('hour'))
+    const weekStart = new Date(Date.UTC(Number(value('year')), Number(value('month')) - 1, Number(value('day'))))
+    weekStart.setUTCDate(weekStart.getUTCDate() - day - (day === 0 && hour < 9 ? 7 : 0))
+    return `${weekStart.getUTCFullYear()}-${String(weekStart.getUTCMonth() + 1).padStart(2, '0')}-${String(weekStart.getUTCDate()).padStart(2, '0')}`
+  }, [now])
   const weatherDate = useMemo(() => {
     if (!rosterWeek) return null
     const monday = new Date(`${rosterWeek}T12:00:00Z`)
@@ -709,7 +718,7 @@ function App() {
     return new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).format(new Date(value))
   }
 
-  async function refreshGamePage(weekStart = rosterWeek) {
+  async function refreshGamePage(weekStart = gamePageWeek) {
     if (!supabase || !weekStart) return
     const { data, error } = await supabase.rpc('get_match_game_page', { p_week_start: weekStart })
     if (error) {
@@ -756,7 +765,7 @@ function App() {
 
   useEffect(() => {
     if (!showGame) return
-    if (!supabase || !rosterWeek) {
+    if (!supabase || !gamePageWeek) {
       setGamePage(null)
       setGameLoading(false)
       return
@@ -766,7 +775,7 @@ function App() {
     const load = async () => {
       if (requestPending || document.visibilityState !== 'visible') return
       requestPending = true
-      const { data, error } = await supabase!.rpc('get_match_game_page', { p_week_start: rosterWeek })
+      const { data, error } = await supabase!.rpc('get_match_game_page', { p_week_start: gamePageWeek })
       requestPending = false
       if (!active) return
       setGameLoading(false)
@@ -777,7 +786,7 @@ function App() {
     void load()
     const timer = window.setInterval(() => void load(), 5_000)
     return () => { active = false; window.clearInterval(timer) }
-  }, [showGame, rosterWeek, refreshKey])
+  }, [showGame, gamePageWeek, refreshKey])
 
   return (
     <main className="page-shell">
@@ -809,10 +818,9 @@ function App() {
         <h2>עמוד המשחק</h2>
         {gameLoading && <p className="match-game-message">טוען את נתוני המשחק…</p>}
         {!gameLoading && !gamePage && <p className="match-game-message">לא נמצאו נתוני משחק להצגה.</p>}
-        {!gameLoading && gamePage && gamePage.status === 'not_created' && <p className="match-game-message">המשחק השבועי עדיין לא נקבע. פרטי המשחק יופיעו כאן לאחר סגירת ההרשמה.</p>}
-        {!gameLoading && gamePage && gamePage.status === 'signup' && <p className="match-game-message">המשחק יופיע כאן לאחר סגירת ההרשמה וקביעת ההרכב.</p>}
-        {!gameLoading && gamePage && gamePage.status === 'selected' && !gamePage.game_open && <p className="match-game-message">המשחק ייפתח ביום שני {formatWeekDate(gamePage.week_start, 1)} בשעה 20:45.</p>}
-        {!gameLoading && gamePage && (gamePage.game_open || gamePage.status === 'completed') && <>
+        {!gameLoading && gamePage && (gamePage.status === 'not_created' || gamePage.status === 'signup') && <p className="match-game-message">נתוני המשחק ייטענו קרוב יותר למשחק.</p>}
+        {!gameLoading && gamePage && gamePage.status === 'selected' && !gamePage.game_open && <p className="match-game-message">ההרכב נקבע. עדכוני המשחק ייפתחו ביום שני {formatWeekDate(gamePage.week_start, 1)} בשעה 20:45.</p>}
+        {!gameLoading && gamePage && (gamePage.status === 'selected' || gamePage.status === 'completed') && <>
           <div className="match-game-heading"><h3>יום שני {formatWeekDate(gamePage.week_start, 1)}</h3><span className={gamePage.game_open ? 'match-game-live' : 'match-game-closed'}>{gamePage.game_open ? 'המשחק פתוח לעדכונים' : 'המשחק הסתיים'}</span></div>
           {gamePage.players.length ? <div className="match-game-roster">{gamePage.players.map((player) => {
             const playerName = `${player.first_name} ${player.last_name}`
@@ -823,9 +831,9 @@ function App() {
           })}</div> : <p className="match-game-message">אין נרשמים פעילים למשחק הזה.</p>}
           {!gamePage.can_report && gamePage.game_open && user && <p className="match-game-hint">אפשר לדווח רק מחשבון של שחקן שנרשם למשחק.</p>}
           {!user && gamePage.game_open && <p className="match-game-hint">התחברו עם חשבון שנרשם למשחק כדי להוסיף אירועים.</p>}
-          <div className="match-game-history"><div className="list-heading"><h3>אירועי המשחק</h3><span>{gamePage.events.length} אירועים</span></div>
+          {(gamePage.game_open || gamePage.status === 'completed') && <div className="match-game-history"><div className="list-heading"><h3>אירועי המשחק</h3><span>{gamePage.events.length} אירועים</span></div>
             {gamePage.events.length ? <ol>{gamePage.events.map((event) => <li key={event.id}><span className="match-event-description">{event.event_type === 'goal' ? 'שער' : 'בישול'} ל{event.player_name}</span><span className="match-event-meta">דווח בשעה {formatEventTime(event.created_at)} על ידי {event.reported_by}</span>{gamePage.is_manager && gamePage.game_open && <button type="button" className="match-event-cancel" disabled={gameActionBusy} onClick={() => void cancelGameEvent(event)}>בטל דיווח</button>}</li>)}</ol> : <p className="match-game-message">עדיין לא נרשמו אירועים.</p>}
-          </div>
+          </div>}
         </>}
       </section>}
 
