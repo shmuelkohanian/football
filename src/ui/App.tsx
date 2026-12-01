@@ -10,6 +10,10 @@ type LeaderboardRow = { player_id: string; first_name: string; last_name: string
 type LeaderboardSnapshot = { previous_ready: boolean; previous_has_data: boolean; current_has_data: boolean; current_month: string; previous_month: string; current_goals: LeaderboardRow[]; current_assists: LeaderboardRow[]; previous_goals: LeaderboardRow[]; previous_assists: LeaderboardRow[] }
 type WeatherHour = { time: string; temperature: number; weatherCode: number; precipitationProbability: number | null }
 type WeatherForecast = { hours: WeatherHour[] }
+type MatchGamePlayer = { player_id: string; first_name: string; last_name: string; rank: number | null; goals: number; assists: number }
+type MatchGameEvent = { id: string; player_id: string; player_name: string; event_type: 'goal' | 'assist'; reported_by: string; created_at: string }
+type MatchGamePage = { match_id: string | null; week_start: string; status: string; opens_at: string; game_open: boolean; can_report: boolean; is_manager: boolean; players: MatchGamePlayer[]; events: MatchGameEvent[] }
+type PendingGameEvent = { playerId: string; playerName: string; eventType: 'goal' | 'assist'; eventId: string; previousAt: string }
 
 const weatherForecastCache = new Map<string, { fetchedAt: number; forecast: WeatherForecast }>()
 const WEATHER_CACHE_DURATION_MS = 60 * 60 * 1000
@@ -218,6 +222,11 @@ function App() {
   const [notice, setNotice] = useState('')
   const [refreshKey, setRefreshKey] = useState(0)
   const [showManager, setShowManager] = useState(false)
+  const [showGame, setShowGame] = useState(false)
+  const [gamePage, setGamePage] = useState<MatchGamePage | null>(null)
+  const [gameLoading, setGameLoading] = useState(false)
+  const [pendingGameEvent, setPendingGameEvent] = useState<PendingGameEvent | null>(null)
+  const [gameActionBusy, setGameActionBusy] = useState(false)
   const [openMemberMenuId, setOpenMemberMenuId] = useState<string | null>(null)
   const [pendingMembers, setPendingMembers] = useState<Profile[]>([])
   const [approvedMembers, setApprovedMembers] = useState<Profile[]>([])
@@ -461,17 +470,24 @@ function App() {
       const { data: names } = playerIds.length
         ? await supabase!.from('profiles').select('id, first_name, last_name').in('id', playerIds)
         : { data: [] }
+      const selectedMatches = matches.filter((match) => match.status === 'selected')
+      const eventPages = await Promise.all(selectedMatches.map(async (match) => {
+        const { data, error } = await supabase!.rpc('get_match_game_page', { p_week_start: match.week_start })
+        return { matchId: match.id, page: error ? null : data as MatchGamePage }
+      }))
       if (!active) return
       const nameMap = new Map((names ?? []).map((item) => [item.id, item]))
+      const eventTotals = new Map(eventPages.flatMap(({ matchId, page }) => page?.players.map((player) => [`${matchId}:${player.player_id}`, player] as const) ?? []))
       setManagerMatches(matches.map((match) => ({
         id: match.id,
         week_start: match.week_start,
         status: match.status,
         players: (entries ?? []).filter((entry) => entry.match_id === match.id).flatMap((entry) => {
           const name = nameMap.get(entry.player_id)
+          const eventTotalsForPlayer = eventTotals.get(`${match.id}:${entry.player_id}`)
           const savedStatus = entry.attendance_status as AttendanceStatus | null
           const legacyStatus = entry.result === 'attended' || entry.result === 'no_show' ? entry.result as AttendanceStatus : null
-          return name ? [{ id: entry.player_id, first: name.first_name, last: name.last_name, attended: 0, late: 0, missed: 0, registered: true, result: entry.result, attendanceStatus: savedStatus ?? legacyStatus, goalsInput: String(entry.goals ?? 0), assistsInput: String(entry.assists ?? 0) }] : []
+          return name ? [{ id: entry.player_id, first: name.first_name, last: name.last_name, attended: 0, late: 0, missed: 0, registered: true, result: entry.result, attendanceStatus: savedStatus ?? legacyStatus, goalsInput: eventTotalsForPlayer ? String(eventTotalsForPlayer.goals) : String(entry.goals ?? 0), assistsInput: eventTotalsForPlayer ? String(eventTotalsForPlayer.assists) : String(entry.assists ?? 0) }] : []
         }),
       })))
     }
@@ -689,6 +705,80 @@ function App() {
     </section>
   )
 
+  function formatEventTime(value: string) {
+    return new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).format(new Date(value))
+  }
+
+  async function refreshGamePage(weekStart = rosterWeek) {
+    if (!supabase || !weekStart) return
+    const { data, error } = await supabase.rpc('get_match_game_page', { p_week_start: weekStart })
+    if (error) {
+      setNotice('לא הצלחנו לטעון את עמוד המשחק. נסו לרענן את העמוד.')
+      return
+    }
+    setGamePage(data as MatchGamePage)
+  }
+
+  async function submitGameEvent(action: PendingGameEvent, confirmDuplicate = false) {
+    if (!supabase || !gamePage?.match_id) return
+    setGameActionBusy(true)
+    const { data, error } = await supabase.rpc('add_match_event', {
+      p_match_id: gamePage.match_id,
+      p_player_id: action.playerId,
+      p_event_type: action.eventType,
+      p_event_id: action.eventId,
+      p_confirm_duplicate: confirmDuplicate,
+    })
+    setGameActionBusy(false)
+    if (error) {
+      setPendingGameEvent(null)
+      setNotice(error.message.includes('Only registered players') ? 'רק מי שנרשם למשחק יכול לדווח.' : 'לא הצלחנו לרשום את האירוע. בדקו את החיבור ונסו שוב.')
+      await refreshGamePage()
+      return
+    }
+    const result = data as { status?: string; previous_event_at?: string }
+    if (result.status === 'confirmation_required' && result.previous_event_at) {
+      setPendingGameEvent({ ...action, previousAt: result.previous_event_at })
+      return
+    }
+    setPendingGameEvent(null)
+    await refreshGamePage()
+  }
+
+  async function cancelGameEvent(event: MatchGameEvent) {
+    if (!supabase || !window.confirm(`לבטל ${event.event_type === 'goal' ? 'את השער' : 'את הבישול'} של ${event.player_name}?`)) return
+    setGameActionBusy(true)
+    const { error } = await supabase.rpc('cancel_match_event', { p_event_id: event.id })
+    setGameActionBusy(false)
+    if (error) setNotice('לא הצלחנו לבטל את הדיווח. ייתכן שהמשחק כבר נסגר.')
+    else await refreshGamePage()
+  }
+
+  useEffect(() => {
+    if (!showGame) return
+    if (!supabase || !rosterWeek) {
+      setGamePage(null)
+      setGameLoading(false)
+      return
+    }
+    let active = true
+    let requestPending = false
+    const load = async () => {
+      if (requestPending || document.visibilityState !== 'visible') return
+      requestPending = true
+      const { data, error } = await supabase!.rpc('get_match_game_page', { p_week_start: rosterWeek })
+      requestPending = false
+      if (!active) return
+      setGameLoading(false)
+      if (error) setNotice('לא הצלחנו לטעון את עמוד המשחק. נסו לרענן את העמוד.')
+      else setGamePage(data as MatchGamePage)
+    }
+    setGameLoading(true)
+    void load()
+    const timer = window.setInterval(() => void load(), 5_000)
+    return () => { active = false; window.clearInterval(timer) }
+  }, [showGame, rosterWeek, refreshKey])
+
   return (
     <main className="page-shell">
       <div className="preview-note"><span className="preview-dot" />{live ? 'מחובר למסד הנתונים · אזור ההרשמה פעיל' : 'תצוגה מקדימה · ההרשמות נשמרות רק בתצוגה הזו'}</div>
@@ -698,8 +788,9 @@ function App() {
           <span><strong>המשחק השבועי</strong><small>מועדון הכדורגל שלנו</small></span>
         </a>
         <div className="top-actions">
-          {profile?.status === 'approved' && <button className="button button-quiet stats-toggle" onClick={() => { setShowStats((open) => !open); setShowManager(false) }}>{showStats ? 'עמוד ההרשמה' : 'סטטיסטיקות אישיות'}</button>}
-          {profile?.role === 'manager' && profile.status === 'approved' && <button className="button button-quiet manager-toggle" onClick={() => { setShowManager((open) => !open); setShowStats(false) }}>{showManager ? 'עמוד ההרשמה' : 'לוח מנהל'}</button>}
+          <button className="button button-quiet game-toggle" onClick={() => { setShowGame((open) => !open); setShowManager(false); setShowStats(false) }}>{showGame ? 'עמוד ההרשמה' : 'עמוד המשחק'}</button>
+          {profile?.status === 'approved' && <button className="button button-quiet stats-toggle" onClick={() => { setShowStats((open) => !open); setShowManager(false); setShowGame(false) }}>{showStats ? 'עמוד ההרשמה' : 'סטטיסטיקות אישיות'}</button>}
+          {profile?.role === 'manager' && profile.status === 'approved' && <button className="button button-quiet manager-toggle" onClick={() => { setShowManager((open) => !open); setShowStats(false); setShowGame(false) }}>{showManager ? 'עמוד ההרשמה' : 'לוח מנהל'}</button>}
           {user ? <button className="button button-quiet desktop-join" onClick={signOut}>התנתקות</button> : <>
             <button className="button button-quiet desktop-join" onClick={() => openAuth('login')}>התחברות</button>
             <button className="button button-quiet desktop-join" onClick={() => openAuth('join')}>הצטרפות למועדון</button>
@@ -713,7 +804,32 @@ function App() {
         </div>
       </header>
 
-      {!showManager && !showStats && <>
+      {showGame && <section className="match-game-panel">
+        <span className="section-kicker">עדכון בזמן אמת</span>
+        <h2>עמוד המשחק</h2>
+        {gameLoading && <p className="match-game-message">טוען את נתוני המשחק…</p>}
+        {!gameLoading && !gamePage && <p className="match-game-message">לא נמצאו נתוני משחק להצגה.</p>}
+        {!gameLoading && gamePage && gamePage.status === 'not_created' && <p className="match-game-message">המשחק השבועי עדיין לא נקבע. פרטי המשחק יופיעו כאן לאחר סגירת ההרשמה.</p>}
+        {!gameLoading && gamePage && gamePage.status === 'signup' && <p className="match-game-message">המשחק יופיע כאן לאחר סגירת ההרשמה וקביעת ההרכב.</p>}
+        {!gameLoading && gamePage && gamePage.status === 'selected' && !gamePage.game_open && <p className="match-game-message">המשחק ייפתח ביום שני {formatWeekDate(gamePage.week_start, 1)} בשעה 20:45.</p>}
+        {!gameLoading && gamePage && (gamePage.game_open || gamePage.status === 'completed') && <>
+          <div className="match-game-heading"><h3>יום שני {formatWeekDate(gamePage.week_start, 1)}</h3><span className={gamePage.game_open ? 'match-game-live' : 'match-game-closed'}>{gamePage.game_open ? 'המשחק פתוח לעדכונים' : 'המשחק הסתיים'}</span></div>
+          {gamePage.players.length ? <div className="match-game-roster">{gamePage.players.map((player) => {
+            const playerName = `${player.first_name} ${player.last_name}`
+            return <article className="match-game-player" key={player.player_id}>
+              <div className="match-game-player-main"><span className="match-game-rank">{String(player.rank ?? '—').padStart(2, '0')}</span><strong>{playerName}</strong><span className="match-game-totals">⚽ {player.goals} · ✦ {player.assists}</span></div>
+              {gamePage.can_report && <div className="match-game-actions"><button type="button" className="game-event-goal" disabled={gameActionBusy} onClick={() => void submitGameEvent({ playerId: player.player_id, playerName, eventType: 'goal', eventId: crypto.randomUUID(), previousAt: '' })}>הוסף שער</button><button type="button" className="game-event-assist" disabled={gameActionBusy} onClick={() => void submitGameEvent({ playerId: player.player_id, playerName, eventType: 'assist', eventId: crypto.randomUUID(), previousAt: '' })}>הוסף בישול</button></div>}
+            </article>
+          })}</div> : <p className="match-game-message">אין נרשמים פעילים למשחק הזה.</p>}
+          {!gamePage.can_report && gamePage.game_open && user && <p className="match-game-hint">אפשר לדווח רק מחשבון של שחקן שנרשם למשחק.</p>}
+          {!user && gamePage.game_open && <p className="match-game-hint">התחברו עם חשבון שנרשם למשחק כדי להוסיף אירועים.</p>}
+          <div className="match-game-history"><div className="list-heading"><h3>אירועי המשחק</h3><span>{gamePage.events.length} אירועים</span></div>
+            {gamePage.events.length ? <ol>{gamePage.events.map((event) => <li key={event.id}><span className="match-event-description">{event.event_type === 'goal' ? 'שער' : 'בישול'} ל{event.player_name}</span><span className="match-event-meta">דווח בשעה {formatEventTime(event.created_at)} על ידי {event.reported_by}</span>{gamePage.is_manager && gamePage.game_open && <button type="button" className="match-event-cancel" disabled={gameActionBusy} onClick={() => void cancelGameEvent(event)}>בטל דיווח</button>}</li>)}</ol> : <p className="match-game-message">עדיין לא נרשמו אירועים.</p>}
+          </div>
+        </>}
+      </section>}
+
+      {!showManager && !showStats && !showGame && <>
         <section className="hero" id="home">
           <div className="hero-copy">
             <div className="eyebrow"><span className="live-dot" /> {registrationOpen ? 'ההרשמה פתוחה עכשיו' : nextSignupBoundary.isPreparingSignup ? 'ההרשמה נפתחת ביום ראשון ב־09:00' : 'ההרשמה השבועית נסגרה'}</div>
@@ -796,7 +912,7 @@ function App() {
         </section>
       </>}
 
-      {showStats && <section className="personal-stats-panel">
+      {showStats && !showGame && <section className="personal-stats-panel">
         <span className="section-kicker">המספרים של המועדון</span><h2>סטטיסטיקות אישיות</h2>
         <p className="personal-stats-intro">הטבלאות מתעדכנות לאחר שמנהל שומר את עדכון הנוכחות של מפגש.</p>
         <div className="personal-stats-period"><span>החודש הקודם</span><h3>{leaderboards ? formatMonthLabel(leaderboards.previous_month) : formatRelativeMonthLabel(now, -1)}</h3></div>
@@ -805,7 +921,7 @@ function App() {
         {leaderboardsLoading ? <p className="personal-stats-empty">טוען את טבלאות המובילים…</p> : leaderboardsError ? <p className="personal-stats-empty">עדיין אין נתונים.</p> : leaderboards?.current_has_data ? <div className="personal-stats-grid">{renderLeaderboard('מלך השערים', leaderboards.current_goals, 'goals')}{renderLeaderboard('מלך הבישולים', leaderboards.current_assists, 'assists')}</div> : <p className="personal-stats-empty">עדיין אין נתונים.</p>}
       </section>}
 
-      {showManager && <section className="manager-panel">
+      {showManager && !showGame && <section className="manager-panel">
         <span className="section-kicker">ניהול המועדון</span><h2>לוח מנהל</h2>
         <div className="manager-section manager-section-attendance"><div className="list-heading"><h3>עדכון נוכחות</h3><span>משחקים סגורים שממתינים לסימון ולשמירה</span></div>
           {managerMatches.some((match) => match.status === 'selected') ? managerMatches.filter((match) => match.status === 'selected').map((match) => {
@@ -850,6 +966,8 @@ function App() {
 
       {notice && <div className="notice" role="status"><span>{notice}</span><button aria-label="סגירה" onClick={() => setNotice('')}>×</button></div>}
       <footer className="footer"><span>כדורגל זה יותר ממשחק.</span><span>נפגשים על הדשא <b>·</b> כל שבוע</span><a className="weather-attribution" href="https://open-meteo.com/" target="_blank" rel="noreferrer">נתוני תחזית: Open-Meteo</a></footer>
+
+      {pendingGameEvent && <div className="modal-backdrop" role="presentation" onClick={() => { if (!gameActionBusy) setPendingGameEvent(null) }}><section className="game-confirm-modal" role="dialog" aria-modal="true" aria-labelledby="game-confirm-title" onClick={(event) => event.stopPropagation()}><h2 id="game-confirm-title">{pendingGameEvent.eventType === 'goal' ? 'לשחקן זה סומן שער' : 'לשחקן זה סומן בישול'} בחצי הדקה האחרונה</h2><p>{pendingGameEvent.playerName} · האירוע הקודם דווח ב־{formatEventTime(pendingGameEvent.previousAt)}.</p><p>האם {pendingGameEvent.eventType === 'goal' ? 'הוא כבש שוב' : 'הוא בישל שוב'}?</p><div className="game-confirm-actions"><button type="button" className="button button-quiet" disabled={gameActionBusy} onClick={() => setPendingGameEvent(null)}>לא</button><button type="button" className="button button-primary" disabled={gameActionBusy} onClick={() => void submitGameEvent(pendingGameEvent, true)}>{gameActionBusy ? 'שומרים…' : 'כן'}</button></div></section></div>}
 
       {showJoin && <div className="modal-backdrop" role="presentation" onClick={() => setShowJoin(false)}>
         <section className="join-modal" role="dialog" aria-modal="true" aria-labelledby="join-title" onClick={(event) => event.stopPropagation()}>
