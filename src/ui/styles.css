@@ -118,3 +118,13 @@
 
 /* Distinct, calm violet for the 16th-player attendance status. */
 .attendance-player-16{border:1px solid #c9bfdc;background:#eee9f7;color:#62517c}
+
+
+/* Historical priority breakdown: opens on hover, keyboard focus, or tap. */
+.player-priority{position:relative;display:inline-flex;align-items:center}
+.player-priority-trigger{border:0;padding:2px 0;background:transparent;color:inherit;font:inherit;white-space:nowrap;cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px}
+.player-priority-trigger:focus-visible{outline:2px solid var(--green);outline-offset:3px;border-radius:3px}
+.player-priority-popover{position:absolute;z-index:20;top:calc(100% + 8px);left:0;width:min(230px,calc(100vw - 40px));padding:12px 14px;border:1px solid #dfe3db;border-radius:10px;background:#fff;color:#26362d;box-shadow:0 8px 24px rgba(12,28,20,.18);direction:rtl;text-align:right;display:flex;flex-direction:column;gap:8px;font-size:12px;line-height:1.4}
+.player-priority-breakdown{display:flex;justify-content:space-between;gap:18px}
+.player-priority-divider{width:100%;border:0;border-top:1px solid #dfe3db;margin:1px 0}
+.player-priority-total{display:flex;justify-content:space-between;gap:18px;font-weight:700}
