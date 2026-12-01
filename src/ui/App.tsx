@@ -785,7 +785,7 @@ function App() {
             {!registrationOpen && additionalPlayers.map((player, index) => (
               <div className="player-row" key={player.id}>
                 <span className="player-number">{String(selectedPlayers.length + index + 1).padStart(2, '0')}</span><span className="avatar">{player.first.slice(0, 1)}</span>
-                <strong>{player.first} {player.last}</strong><span className="player-stat">{player.attended} הגעות · {player.late} איחורים · {player.missed} הברזות</span>
+                <strong>{player.first} {player.last}</strong><span className="player-stat"><PriorityScore player={player} /></span>
                 {player.id === user?.id && <span className="you-badge">אתה</span>}
                 {canRemoveWeeklySignup && <button type="button" className="manager-remove-registration" onClick={() => void removeWeeklySignup(player)} disabled={busy}>ביטול רישום</button>}
               </div>
