@@ -1,8 +1,11 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "weekly-football-signup",
+  "name": "football",
   "main": "worker/index.ts",
   "compatibility_date": "2026-11-23",
+  "vars": {
+    "SUPABASE_URL": "https://vuwrcdfionlofundyajq.supabase.co"
+  },
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS"

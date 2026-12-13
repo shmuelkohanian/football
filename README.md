@@ -22,6 +22,6 @@ The first manager account must be promoted through the trusted Supabase SQL edit
 
 Production deploys are built from the `main` branch.
 
-Set `SUPABASE_URL` and `SUPABASE_SECRET_KEY` as Cloudflare Worker variables/secrets, then run `npm run deploy`. The scheduled Worker calls the finalization function hourly; the database only selects players on Monday between 09:00 and 10:00 in `Asia/Jerusalem`.
+Set `SUPABASE_URL` as a Cloudflare Worker variable and `SUPABASE_SECRET_KEY` as a Worker secret, then run `npm run deploy`. Sunday triggers at 18:01 and 19:01 UTC cover the 21:01 Jerusalem-time signup close in both standard and daylight time. The database finalizes only during the Sunday 21:01–22:00 window, and repeated runs cannot change a completed selection.
 
 The initial interface includes the signup, account request, login, manager approval, and attendance flows. Configure Supabase before inviting players.

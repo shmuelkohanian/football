@@ -11,6 +11,6 @@
    ```
 
 4. Set `SUPABASE_URL` and the project's secret API key as Cloudflare Worker variables/secrets. The secret key must never be placed in browser variables or committed to Git. The Worker sends it only as an `apikey` header.
-5. Deploy the Worker. Its Sunday 18:00 and 19:00 UTC triggers cover the 21:00 Israel-time signup close in both standard and daylight time; the database function is idempotent.
+5. Deploy the Worker. Its Sunday 18:01 and 19:01 UTC triggers cover the 21:01 Israel-time signup close in both standard and daylight time; the database function is idempotent.
 
 The app uses these schema functions for account registration, unlimited weekly signup, manager approvals, roster selection, attendance, and live match event reporting. The live list shows the current ranking as it changes; when signup closes, the first 15 are selected and all remaining registrants appear in priority order. The match page opens for reporting at 20:45 Israel time on the scheduled Monday. Registered players can report events, and a manager's attendance save closes event reporting while transferring event totals into the attendance record. Before inviting players, configure the Supabase Auth email settings and the Cloudflare Worker secrets, then deploy the app.
