@@ -235,6 +235,7 @@ function App() {
   const [pendingMembers, setPendingMembers] = useState<Profile[]>([])
   const [approvedMembers, setApprovedMembers] = useState<Profile[]>([])
   const [managerMatches, setManagerMatches] = useState<ManagerMatch[]>([])
+  const [savingAttendanceDrafts, setSavingAttendanceDrafts] = useState<Set<string>>(() => new Set())
   const [showStats, setShowStats] = useState(false)
   const [leaderboards, setLeaderboards] = useState<LeaderboardSnapshot | null>(null)
   const [leaderboardsLoading, setLeaderboardsLoading] = useState(false)
@@ -479,6 +480,14 @@ function App() {
       const ids = matches.map((match) => match.id)
       if (!ids.length) { setManagerMatches([]); return }
       const { data: entries } = await supabase!.from('match_entries').select('match_id, player_id, result, selection_rank, attendance_status, goals, assists').in('match_id', ids).is('cancelled_at', null).not('selection_rank', 'is', null).order('selection_rank')
+      const draftsResponse = await supabase!.from('match_attendance_drafts').select('match_id, player_id, status').in('match_id', ids)
+      if (draftsResponse.error) {
+        if (active) {
+          setManagerMatches([])
+          setNotice('לא הצלחנו לטעון את טיוטת הנוכחות השמורה.')
+        }
+        return
+      }
       const playerIds = [...new Set((entries ?? []).map((entry) => entry.player_id))]
       const { data: names } = playerIds.length
         ? await supabase!.from('profiles').select('id, first_name, last_name').in('id', playerIds)
@@ -490,6 +499,7 @@ function App() {
       }))
       if (!active) return
       const nameMap = new Map((names ?? []).map((item) => [item.id, item]))
+      const attendanceDraftMap = new Map((draftsResponse.data ?? []).map((draft) => [`${draft.match_id}:${draft.player_id}`, draft.status as AttendanceStatus]))
       const eventTotals = new Map(eventPages.flatMap(({ matchId, page }) => page?.players.map((player) => [`${matchId}:${player.player_id}`, player] as const) ?? []))
       setManagerMatches(matches.map((match) => ({
         id: match.id,
@@ -500,13 +510,37 @@ function App() {
           const eventTotalsForPlayer = eventTotals.get(`${match.id}:${entry.player_id}`)
           const savedStatus = entry.attendance_status as AttendanceStatus | null
           const legacyStatus = entry.result === 'attended' || entry.result === 'no_show' ? entry.result as AttendanceStatus : null
-          return name ? [{ id: entry.player_id, first: name.first_name, last: name.last_name, attended: 0, late: 0, missed: 0, registered: true, result: entry.result, attendanceStatus: savedStatus ?? legacyStatus, goalsInput: eventTotalsForPlayer ? String(eventTotalsForPlayer.goals) : String(entry.goals ?? 0), assistsInput: eventTotalsForPlayer ? String(eventTotalsForPlayer.assists) : String(entry.assists ?? 0) }] : []
+          const attendanceStatus = match.status === 'selected'
+            ? attendanceDraftMap.get(`${match.id}:${entry.player_id}`) ?? null
+            : savedStatus ?? legacyStatus
+          return name ? [{ id: entry.player_id, first: name.first_name, last: name.last_name, attended: 0, late: 0, missed: 0, registered: true, result: entry.result, attendanceStatus, goalsInput: eventTotalsForPlayer ? String(eventTotalsForPlayer.goals) : String(entry.goals ?? 0), assistsInput: eventTotalsForPlayer ? String(eventTotalsForPlayer.assists) : String(entry.assists ?? 0) }] : []
         }),
       })))
     }
     void loadManagerBoard()
     return () => { active = false }
   }, [showManager, profile, refreshKey, signupCapacity, nextSignupBoundary.isOpen])
+
+  useEffect(() => {
+    if (!supabase || !showManager || profile?.role !== 'manager' || profile.status !== 'approved') return
+    const channel = supabase
+      .channel('manager-attendance-drafts')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'match_attendance_drafts' }, (payload) => {
+        if (payload.eventType === 'DELETE') return
+        const draft = payload.new as { match_id: string; player_id: string; status: AttendanceStatus }
+        setManagerMatches((current) => current.map((match) => match.id === draft.match_id
+          ? { ...match, players: match.players.map((player) => player.id === draft.player_id ? { ...player, attendanceStatus: draft.status } : player) }
+          : match))
+      })
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'matches' }, (payload) => {
+        const match = payload.new as { id: string; status: string }
+        if (match.status === 'completed') setRefreshKey((value) => value + 1)
+      })
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') setRefreshKey((value) => value + 1)
+      })
+    return () => { void supabase!.removeChannel(channel) }
+  }, [showManager, profile])
 
   useEffect(() => {
     if (!showStats || !supabase || profile?.status !== 'approved') return
@@ -643,10 +677,24 @@ function App() {
     else { setOpenMemberMenuId(null); setNotice(`ההיעדרות של ${member.first_name} ${member.last_name} נשמרה להרשמה האחרונה שנסגרה.`); setRefreshKey((value) => value + 1) }
   }
 
-  function markAttendance(matchId: string, playerId: string, attendanceStatus: AttendanceStatus) {
+  async function markAttendance(matchId: string, playerId: string, attendanceStatus: AttendanceStatus) {
+    if (!supabase) return
+    const draftKey = `${matchId}:${playerId}`
+    if (savingAttendanceDrafts.has(draftKey)) return
+    setSavingAttendanceDrafts((current) => new Set(current).add(draftKey))
     setManagerMatches((current) => current.map((match) => match.id === matchId
       ? { ...match, players: match.players.map((player) => player.id === playerId ? { ...player, attendanceStatus } : player) }
       : match))
+    const { error } = await supabase.rpc('save_match_attendance_draft', {
+      p_match_id: matchId,
+      p_player_id: playerId,
+      p_status: attendanceStatus,
+    })
+    setSavingAttendanceDrafts((current) => { const next = new Set(current); next.delete(draftKey); return next })
+    if (error) {
+      setNotice('לא הצלחנו לשמור את סימון הנוכחות. נסו שוב.')
+      setRefreshKey((value) => value + 1)
+    }
   }
 
   function markAttendanceStat(matchId: string, playerId: string, field: 'goalsInput' | 'assistsInput', value: string) {
@@ -662,7 +710,6 @@ function App() {
       p_match_id: match.id,
       p_attendance: match.players.map((player) => ({
         player_id: player.id,
-        status: player.attendanceStatus,
         goals: player.attendanceStatus === 'attended' || player.attendanceStatus === 'late' || player.attendanceStatus === 'player_16' ? Number(player.goalsInput || 0) : 0,
         assists: player.attendanceStatus === 'attended' || player.attendanceStatus === 'late' || player.attendanceStatus === 'player_16' ? Number(player.assistsInput || 0) : 0,
       })),
@@ -964,7 +1011,7 @@ function App() {
         <div className="manager-section manager-section-attendance"><div className="list-heading"><h3>עדכון נוכחות</h3><span>משחקים סגורים שממתינים לסימון ולשמירה</span></div>
           {managerMatches.some((match) => match.status === 'selected') ? managerMatches.filter((match) => match.status === 'selected').map((match) => {
             const allMarked = attendanceValid(match)
-            return <div className="attendance-match" key={match.id}><h4>{formatWeekDate(match.week_start)} · הנוכחות טרם נשמרה</h4>
+            return <div className="attendance-match" key={match.id}><h4>{formatWeekDate(match.week_start)} · טיוטת הסימונים נשמרת אוטומטית; העדכון הסופי טרם נשמר</h4>
               {match.players.length ? <>
                 {match.players.map((player) => {
                   const statsVisible = player.attendanceStatus === 'attended' || player.attendanceStatus === 'late' || player.attendanceStatus === 'player_16'
@@ -972,11 +1019,11 @@ function App() {
                   const assistsInvalid = statsVisible && !isValidStatInput(player.assistsInput)
                   return <div className="attendance-player" key={player.id}>
                     <div className="manager-row attendance-row"><strong>{player.first} {player.last}</strong><div className="attendance-actions">
-                      <button type="button" className={player.attendanceStatus === 'attended' ? 'attendance-choice attendance-attended attendance-active' : 'attendance-choice attendance-attended'} onClick={() => markAttendance(match.id, player.id, 'attended')} disabled={busy} aria-pressed={player.attendanceStatus === 'attended'}>הגיע</button>
-                      <button type="button" className={player.attendanceStatus === 'late' ? 'attendance-choice attendance-late attendance-active' : 'attendance-choice attendance-late'} onClick={() => markAttendance(match.id, player.id, 'late')} disabled={busy} aria-pressed={player.attendanceStatus === 'late'}>איחר</button>
-                      <button type="button" className={player.attendanceStatus === 'player_16' ? 'attendance-choice attendance-player-16 attendance-active' : 'attendance-choice attendance-player-16'} onClick={() => markAttendance(match.id, player.id, 'player_16')} disabled={busy} aria-pressed={player.attendanceStatus === 'player_16'}>שחקן 16</button>
-                      <button type="button" className={player.attendanceStatus === 'no_show' ? 'attendance-choice attendance-no-show attendance-active' : 'attendance-choice attendance-no-show'} onClick={() => markAttendance(match.id, player.id, 'no_show')} disabled={busy} aria-pressed={player.attendanceStatus === 'no_show'}>הבריז</button>
-                      <button type="button" className={player.attendanceStatus === 'excused' ? 'attendance-choice attendance-excused attendance-active' : 'attendance-choice attendance-excused'} onClick={() => markAttendance(match.id, player.id, 'excused')} disabled={busy} aria-pressed={player.attendanceStatus === 'excused'}>חיסור מוצדק</button>
+                      <button type="button" className={player.attendanceStatus === 'attended' ? 'attendance-choice attendance-attended attendance-active' : 'attendance-choice attendance-attended'} onClick={() => void markAttendance(match.id, player.id, 'attended')} disabled={busy || savingAttendanceDrafts.has(`${match.id}:${player.id}`)} aria-pressed={player.attendanceStatus === 'attended'}>הגיע</button>
+                      <button type="button" className={player.attendanceStatus === 'late' ? 'attendance-choice attendance-late attendance-active' : 'attendance-choice attendance-late'} onClick={() => void markAttendance(match.id, player.id, 'late')} disabled={busy || savingAttendanceDrafts.has(`${match.id}:${player.id}`)} aria-pressed={player.attendanceStatus === 'late'}>איחר</button>
+                      <button type="button" className={player.attendanceStatus === 'player_16' ? 'attendance-choice attendance-player-16 attendance-active' : 'attendance-choice attendance-player-16'} onClick={() => void markAttendance(match.id, player.id, 'player_16')} disabled={busy || savingAttendanceDrafts.has(`${match.id}:${player.id}`)} aria-pressed={player.attendanceStatus === 'player_16'}>שחקן 16</button>
+                      <button type="button" className={player.attendanceStatus === 'no_show' ? 'attendance-choice attendance-no-show attendance-active' : 'attendance-choice attendance-no-show'} onClick={() => void markAttendance(match.id, player.id, 'no_show')} disabled={busy || savingAttendanceDrafts.has(`${match.id}:${player.id}`)} aria-pressed={player.attendanceStatus === 'no_show'}>הבריז</button>
+                      <button type="button" className={player.attendanceStatus === 'excused' ? 'attendance-choice attendance-excused attendance-active' : 'attendance-choice attendance-excused'} onClick={() => void markAttendance(match.id, player.id, 'excused')} disabled={busy || savingAttendanceDrafts.has(`${match.id}:${player.id}`)} aria-pressed={player.attendanceStatus === 'excused'}>חיסור מוצדק</button>
                     </div></div>
                     {statsVisible && <div className="attendance-stats-row">
                       <span className="attendance-stats-caption">נתוני המשחק</span>
@@ -985,7 +1032,7 @@ function App() {
                     </div>}
                   </div>
                 })}
-                <button type="button" className="approve-button attendance-save" onClick={() => void saveAttendance(match)} disabled={!allMarked || busy}>שמור נוכחות</button>
+                <button type="button" className="approve-button attendance-save" onClick={() => void saveAttendance(match)} disabled={!allMarked || busy || savingAttendanceDrafts.size > 0}>שמור נוכחות</button>
               </> : <p className="empty-list">לא נמצאו נרשמים למשחק הזה.</p>}
             </div>
           }) : <p className="empty-list">אין משחקים שממתינים לעדכון נוכחות.</p>}

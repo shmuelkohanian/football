@@ -1,7 +1,7 @@
 # Supabase setup
 
 1. Create a Supabase project and copy its project URL and publishable key into `.env.local`.
-2. Apply migrations `001_initial_schema.sql` through `019_live_match_events.sql` in order in the Supabase SQL editor. Migrations 008–014 remove the temporary registration limit, set the roster size to 15, rank every registrant, add attendance statuses, calculate weighted priority over the previous eight weeks, save goals and assists, and provide monthly leaderboards that skip empty periods. Migration 016 restores automatic signup scheduling if migration 015 was applied. Migration 019 adds the public live-match view and enrolled-player-only event reporting.
+2. Apply migrations `001_initial_schema.sql` through `023_attendance_drafts.sql` in order in the Supabase SQL editor. Migrations 008–014 remove the temporary registration limit, set the roster size to 15, rank every registrant, add attendance statuses, calculate weighted priority over the previous eight weeks, save goals and assists, and provide monthly leaderboards that skip empty periods. Migration 016 restores automatic signup scheduling if migration 015 was applied. Migrations 019–022 add the live-match event system, and migration 023 adds shared attendance drafts for managers.
 3. Create the first account through the app, then promote it from a trusted SQL Editor session:
 
    ```sql
