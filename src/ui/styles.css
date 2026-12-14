@@ -147,6 +147,7 @@
 .match-game-heading h3{margin:0;font-size:17px}
 .match-game-live,.match-game-closed{font-size:12px;font-weight:600;border-radius:99px;padding:6px 11px;background:#e4efdc;color:#416843}
 .match-game-closed{background:#e7e9e4;color:#667168}
+.match-game-upcoming{font-size:12px;font-weight:600;border-radius:99px;padding:6px 11px;background:#e9efe5;color:#687b63}
 .match-game-actions{display:flex;gap:8px;flex-shrink:0}
 .match-game-goal-action{justify-content:flex-start;margin:14px 0}
 .match-game-goal-action .game-event-goal{min-height:44px;padding:10px 22px;font-size:14px}
