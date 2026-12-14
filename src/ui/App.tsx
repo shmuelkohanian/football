@@ -1,3 +1,6 @@
+Warning: truncated output (original token count: 21061)
+Total output lines: 1146
+
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import type { User } from '@supabase/supabase-js'
 import { supabase } from '../lib/supabase'
@@ -232,6 +235,11 @@ function App() {
   const [goalAssisterId, setGoalAssisterId] = useState('')
   const [editingGameEvent, setEditingGameEvent] = useState<MatchGameEvent | null>(null)
   const [openMemberMenuId, setOpenMemberMenuId] = useState<string | null>(null)
+  const [showAddPlayer, setShowAddPlayer] = useState(false)
+  const [addPlayerCandidates, setAddPlayerCandidates] = useState<Profile[]>([])
+  const [addPlayerSelection, setAddPlayerSelection] = useState<Profile | null>(null)
+  const [addPlayerConfirmation, setAddPlayerConfirmation] = useState<Profile | null>(null)
+  const [addingPlayer, setAddingPlayer] = useState(false)
   const [pendingMembers, setPendingMembers] = useState<Profile[]>([])
   const [approvedMembers, setApprovedMembers] = useState<Profile[]>([])
   const [managerMatches, setManagerMatches] = useState<ManagerMatch[]>([])
@@ -243,6 +251,7 @@ function App() {
   const [busy, setBusy] = useState(false)
 
   const canRemoveWeeklySignup = profile?.role === 'manager' && profile.status === 'approved' && currentMatchId !== null && !registrationOpen && rosterFinalized && currentMatchStatus === 'selected'
+  const canAddWeeklyPlayer = canRemoveWeeklySignup
   const registeredCount = useMemo(() => players.filter((player) => player.registered).length, [players])
   const selectedPlayers = useMemo(() => players.filter((player) => player.selectionRank != null && player.selectionRank <= signupCapacity).sort((a, b) => a.selectionRank! - b.selectionRank!), [players, signupCapacity])
   const additionalPlayers = useMemo(() => players.filter((player) => player.selectionRank != null && player.selectionRank > signupCapacity).sort((a, b) => a.selectionRank! - b.selectionRank!), [players, signupCapacity])
@@ -715,49 +724,7 @@ function App() {
       })),
     })
     setBusy(false)
-    if (error) setNotice('לא הצלחנו לשמור את הנוכחות. נסו שוב.')
-    else { setNotice(`הנוכחות למשחק מ־${formatWeekDate(match.week_start)} נשמרה.`); setRefreshKey((value) => value + 1) }
-  }
-
-  const userIsRegistered = live ? Boolean(user && registered) : registered
-  const displayedPlayerCount = registrationOpen ? registeredCount : selectedPlayers.length
-  const canSignUp = !nextSignupBoundary.isPreparingSignup && (!live || (user !== null && profile?.status === 'approved' && registrationOpen))
-  async function copyWeeklyLineup() {
-    const rankedClosedPlayers = [...players].filter((player) => player.selectionRank != null).sort((a, b) => a.selectionRank! - b.selectionRank!)
-    const selected = rankedClosedPlayers.filter((player) => player.selectionRank! <= signupCapacity)
-    const sixteenth = rankedClosedPlayers.find((player) => player.selectionRank! === signupCapacity + 1)
-    const waiting = rankedClosedPlayers.filter((player) => player.selectionRank! > signupCapacity + 1)
-    const numberedNames = (items: Player[]) => items.map((player, index) => `${index + 1}. ${player.first} ${player.last}`)
-    const lines = [
-      '*ההרכב שנבחר:*',
-      ...numberedNames(selected),
-      '',
-      '*שחקן 16:*',
-      sixteenth ? `${sixteenth.first} ${sixteenth.last}` : 'אין',
-      '',
-      '*רשימת המתנה:*',
-      ...(waiting.length ? numberedNames(waiting) : ['אין']),
-    ].join('\n')
-    try {
-      await navigator.clipboard.writeText(lines)
-    } catch {
-      const textarea = document.createElement('textarea')
-      textarea.value = lines
-      textarea.style.position = 'fixed'
-      textarea.style.opacity = '0'
-      document.body.append(textarea)
-      textarea.select()
-      const copied = document.execCommand('copy')
-      textarea.remove()
-      if (!copied) {
-        setNotice('לא הצלחנו להעתיק את ההרכב.')
-        return
-      }
-    }
-    setNotice('ההרכב השבועי הועתק.')
-  }
-  const attendanceValid = (match: ManagerMatch) => match.players.length > 0 && match.players.every((player) =>
-    player.attendanceStatus !== null && ((player.attendanceStatus !== 'attended' && player.attendanceStatus !== 'late' && player.attendanceStatus !== 'player_16') || (isValidStatInput(player.goalsInput) && isValidStatInput(player.assistsInput))))
+    if (error) setNotice(…1061 tokens truncated… (isValidStatInput(player.goalsInput) && isValidStatInput(player.assistsInput))))
   const renderLeaderboard = (title: string, rows: LeaderboardRow[], metric: 'goals' | 'assists') => (
     <section className="personal-stats-card">
       <div className="personal-stats-card-heading"><span className="personal-stats-icon">{metric === 'goals' ? '⚽' : '✦'}</span><h3>{title}</h3></div>
@@ -954,6 +921,7 @@ function App() {
               </button>
               {userIsRegistered && registrationOpen && <button className="text-button" onClick={toggleSignup}>ביטול הרשמה</button>}
               {!registrationOpen && rosterFinalized && profile?.status === 'approved' && profile.role === 'manager' && selectedPlayers.length > 0 && <button type="button" className="copy-roster-button" onClick={() => void copyWeeklyLineup()}>העתק הרכב שבועי</button>}
+              {canAddWeeklyPlayer && <button type="button" className="copy-roster-button add-roster-player-button" onClick={() => void openAddPlayer()} disabled={addingPlayer}>{addingPlayer ? 'טוענים…' : 'הוסף שחקן'}</button>}
             </div>
             {(profile?.status === 'pending' || registrationOpen) && <p className="timezone-note">{profile?.status === 'pending' ? 'לאחר האישור תוכל להירשם למשחק השבועי.' : 'אפשר להירשם או לבטל עד סגירת ההרשמה'}</p>}
           </div>
@@ -996,6 +964,23 @@ function App() {
           {!nextSignupBoundary.isPreparingSignup && <div className="selection-note"><span className="info-mark">i</span><p>כל השחקנים יכולים להירשם עד סגירת ההרשמה. אז ייקבעו {signupCapacity} שחקני ההרכב לפי היסטוריית ההשתתפות בשמונת השבועות האחרונים, ושאר הנרשמים יוצגו בהמשך הרשימה.</p></div>}
         </section>
       </>}
+
+      {showAddPlayer && <div className="modal-backdrop" role="presentation" onClick={() => { if (!addingPlayer) { setShowAddPlayer(false); setAddPlayerConfirmation(null) } }}><section className="game-confirm-modal add-player-modal" role="dialog" aria-modal="true" aria-labelledby="add-player-title" onClick={(event) => event.stopPropagation()}>
+        <button type="button" className="modal-close" aria-label="סגירה" disabled={addingPlayer} onClick={() => { setShowAddPlayer(false); setAddPlayerConfirmation(null) }}>×</button>
+        {addPlayerConfirmation ? <>
+          <h2 id="add-player-title">אישור הוספת שחקן</h2>
+          <p>בטוח להוסיף את {addPlayerConfirmation.first_name} {addPlayerConfirmation.last_name} למקום {registeredCount + 1} ברשימה?</p>
+          <div className="game-confirm-actions"><button type="button" className="button button-quiet" disabled={addingPlayer} onClick={() => setAddPlayerConfirmation(null)}>חזרה</button><button type="button" className="button button-primary" disabled={addingPlayer} onClick={() => void confirmAddWeeklyPlayer()}>{addingPlayer ? 'מוסיף…' : 'כן, הוסף'}</button></div>
+        </> : <>
+          <h2 id="add-player-title">הוספת שחקן לרשימה</h2>
+          <p>בחרו שחקן שלא מופיע כרגע ברשימת המשחק. הוא יתווסף לסוף הרשימה.</p>
+          <div className="add-player-candidates" role="radiogroup" aria-label="בחירת שחקן">
+            {addPlayerCandidates.map((candidate) => <button type="button" role="radio" aria-checked={addPlayerSelection?.id === candidate.id} className={`add-player-candidate${addPlayerSelection?.id === candidate.id ? ' selected' : ''}`} key={candidate.id} onClick={() => setAddPlayerSelection(candidate)}><span className="avatar">{candidate.first_name.slice(0, 1)}</span><span>{candidate.first_name} {candidate.last_name}</span><span aria-hidden="true">{addPlayerSelection?.id === candidate.id ? '✓' : ''}</span></button>)}
+            {addPlayerCandidates.length === 0 && <p className="add-player-empty">אין שחקנים נוספים להוספה.</p>}
+          </div>
+          <div className="game-confirm-actions"><button type="button" className="button button-quiet" disabled={addingPlayer} onClick={() => setShowAddPlayer(false)}>ביטול</button><button type="button" className="button button-primary" disabled={!addPlayerSelection || addingPlayer} onClick={() => setAddPlayerConfirmation(addPlayerSelection)}>{addingPlayer ? 'טוענים…' : 'הוסף'}</button></div>
+        </>}
+      </section></div>}
 
       {showStats && !showGame && <section className="personal-stats-panel">
         <span className="section-kicker">המספרים של המועדון</span><h2>סטטיסטיקות אישיות</h2>
