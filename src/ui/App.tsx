@@ -1,4 +1,4 @@
-Warning: truncated output (original token count: 21314)
+Warning: truncated output (original token count: 21344)
 Total output lines: 1156
 
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
@@ -11,7 +11,7 @@ type AttendanceStatus = 'attended' | 'late' | 'player_16' | 'no_show' | 'excused
 type ManagerMatch = { id: string; week_start: string; status: string; players: Array<Player & { result: string; attendanceStatus: AttendanceStatus | null; goalsInput: string; assistsInput: string }> }
 type LeaderboardRow = { player_id: string; first_name: string; last_name: string; total: number; place: number }
 type LeaderboardSnapshot = { previous_ready: boolean; previous_has_data: boolean; current_has_data: boolean; current_month: string; previous_month: string; current_goals: LeaderboardRow[]; current_assists: LeaderboardRow[]; previous_goals: LeaderboardRow[]; previous_assists: LeaderboardRow[] }
-type WeatherHour = { time: string; temperature: number; weatherCode: number; precipitationProbability: number | null; windSpeed: number | null; windGusts: number | null }
+type WeatherHour = { time: string; temperature: number; apparentTemperature: number | null; weatherCode: number; precipitationProbability: number | null; windSpeed: number | null }
 type WeatherForecast = { hours: WeatherHour[] }
 type MatchGamePlayer = { player_id: string; first_name: string; last_name: string; rank: number | null; goals: number; assists: number }
 type MatchGameEvent = { id: string; scorer_id: string; scorer_name: string; assister_id: string | null; assister_name: string | null; event_type: 'goal' | 'assist'; reported_by: string; created_at: string; edited_by?: string | null; edited_at?: string | null }
@@ -56,14 +56,14 @@ async function loadWeatherForecast(date: string): Promise<WeatherForecast> {
   const cachedForecast = weatherForecastCache.get(date)
   if (cachedForecast && Date.now() - cachedForecast.fetchedAt < WEATHER_CACHE_DURATION_MS) return cachedForecast.forecast
   try {
-    const storedForecast = localStorage.getItem(`football-weather-v2-${date}`)
+    const storedForecast = localStorage.getItem(`football-weather-v3-${date}`)
     if (storedForecast) {
       const parsed = JSON.parse(storedForecast) as { fetchedAt?: number; forecast?: WeatherForecast }
       if (typeof parsed.fetchedAt === 'number' && Date.now() - parsed.fetchedAt < WEATHER_CACHE_DURATION_MS && parsed.forecast?.hours?.length === 3) {
         weatherForecastCache.set(date, { fetchedAt: parsed.fetchedAt, forecast: parsed.forecast })
         return parsed.forecast
       }
-      localStorage.removeItem(`football-weather-v2-${date}`)
+      localStorage.removeItem(`football-weather-v3-${date}`)
     }
   } catch {
     // Browsers that block local storage can still use the forecast for this page session.
@@ -72,7 +72,7 @@ async function loadWeatherForecast(date: string): Promise<WeatherForecast> {
   const query = new URLSearchParams({
     latitude: '32.1722',
     longitude: '35.0978',
-    hourly: 'temperature_2m,weather_code,precipitation_probability,wind_speed_10m,wind_gusts_10m',
+    hourly: 'temperature_2m,apparent_temperature,weather_code,precipitation_probability,wind_speed_10m',
     timezone: 'Asia/Jerusalem',
     start_date: date,
     end_date: date,
@@ -81,25 +81,25 @@ async function loadWeatherForecast(date: string): Promise<WeatherForecast> {
   if (!response.ok) throw new Error('Weather forecast request failed')
 
   const data = await response.json() as {
-    hourly?: { time?: string[]; temperature_2m?: number[]; weather_code?: number[]; precipitation_probability?: number[]; wind_speed_10m?: number[]; wind_gusts_10m?: number[] }
+    hourly?: { time?: string[]; temperature_2m?: number[]; apparent_temperature?: number[]; weather_code?: number[]; precipitation_probability?: number[]; wind_speed_10m?: number[] }
   }
   const times = data.hourly?.time ?? []
   const temperatures = data.hourly?.temperature_2m ?? []
+  const apparentTemperatures = data.hourly?.apparent_temperature ?? []
   const weatherCodes = data.hourly?.weather_code ?? []
   const precipitationProbabilities = data.hourly?.precipitation_probability ?? []
   const windSpeeds = data.hourly?.wind_speed_10m ?? []
-  const windGusts = data.hourly?.wind_gusts_10m ?? []
   const hours = ['21:00', '22:00', '23:00'].flatMap((time) => {
     const index = times.findIndex((forecastTime) => forecastTime === `${date}T${time}`)
     if (index < 0 || temperatures[index] == null || weatherCodes[index] == null) return []
-    return [{ time, temperature: Math.round(temperatures[index]), weatherCode: weatherCodes[index], precipitationProbability: precipitationProbabilities[index] ?? null, windSpeed: windSpeeds[index] == null ? null : Math.round(windSpeeds[index]), windGusts: windGusts[index] == null ? null : Math.round(windGusts[index]) }]
+    return [{ time, temperature: Math.round(temperatures[index]), apparentTemperature: apparentTemperatures[index] == null ? null : Math.round(apparentTemperatures[index]), weatherCode: weatherCodes[index], precipitationProbability: precipitationProbabilities[index] ?? null, windSpeed: windSpeeds[index] == null ? null : Math.round(windSpeeds[index]) }]
   })
   if (hours.length !== 3) throw new Error('Weather forecast hours are incomplete')
 
   const forecast: WeatherForecast = { hours }
   weatherForecastCache.set(date, { fetchedAt: Date.now(), forecast })
   try {
-    localStorage.setItem(`football-weather-v2-${date}`, JSON.stringify({ fetchedAt: Date.now(), forecast }))
+    localStorage.setItem(`football-weather-v3-${date}`, JSON.stringify({ fetchedAt: Date.now(), forecast }))
   } catch {
     // The in-memory cache still prevents repeated requests while the page stays open.
   }
@@ -512,242 +512,12 @@ function App() {
       const selectedMatches = matches.filter((match) => match.status === 'selected')
       const eventPages = await Promise.all(selectedMatches.map(async (match) => {
         const { data, error } = await supabase!.rpc('get_match_game_page', { p_week_start: match.week_start })
-        return { matchId: match.id, page: error ? null : data as MatchGamePage }
-      }))
-      if (!active) return
-      const nameMap = new Map((names ?? []).map((item) => [item.id, item]))
-      const attendanceDraftMap = new Map((draftsResponse.data ?? []).map((draft) => [`${draft.match_id}:${draft.player_id}`, draft.status as AttendanceStatus]))
-      const eventTotals = new Map(eventPages.flatMap(({ matchId, page }) => page?.players.map((player) => [`${matchId}:${player.player_id}`, player] as const) ?? []))
-      setManagerMatches(matches.map((match) => ({
-        id: match.id,
-        week_start: match.week_start,
-        status: match.status,
-        players: (entries ?? []).filter((entry) => entry.match_id === match.id).flatMap((entry) => {
-          const name = nameMap.get(entry.player_id)
-          const eventTotalsForPlayer = eventTotals.get(`${match.id}:${entry.player_id}`)
-          const savedStatus = entry.attendance_status as AttendanceStatus | null
-          const legacyStatus = entry.result === 'attended' || entry.result === 'no_show' ? entry.result as AttendanceStatus : null
-          const attendanceStatus = match.status === 'selected'
-            ? attendanceDraftMap.get(`${match.id}:${entry.player_id}`) ?? null
-            : savedStatus ?? legacyStatus
-          return name ? [{ id: entry.player_id, first: name.first_name, last: name.last_name, attended: 0, late: 0, missed: 0, registered: true, result: entry.result, attendanceStatus, goalsInput: eventTotalsForPlayer ? String(eventTotalsForPlayer.goals) : String(entry.goals ?? 0), assistsInput: eventTotalsForPlayer ? String(eventTotalsForPlayer.assists) : String(entry.assists ?? 0) }] : []
-        }),
-      })))
-    }
-    void loadManagerBoard()
-    return () => { active = false }
-  }, [showManager, profile, refreshKey, signupCapacity, nextSignupBoundary.isOpen])
-
-  useEffect(() => {
-    if (!supabase || !showManager || profile?.role !== 'manager' || profile.status !== 'approved') return
-    const channel = supabase
-      .channel('manager-attendance-drafts')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'match_attendance_drafts' }, (payload) => {
-        if (payload.eventType === 'DELETE') return
-        const draft = payload.new as { match_id: string; player_id: string; status: AttendanceStatus }
-        setManagerMatches((current) => current.map((match) => match.id === draft.match_id
-          ? { ...match, players: match.players.map((player) => player.id === draft.player_id ? { ...player, attendanceStatus: draft.status } : player) }
-          : match))
-      })
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'matches' }, (payload) => {
-        const match = payload.new as { id: string; status: string }
-        if (match.status === 'completed') setRefreshKey((value) => value + 1)
-      })
-      .subscribe((status) => {
-        if (status === 'SUBSCRIBED') setRefreshKey((value) => value + 1)
-      })
-    return () => { void supabase!.removeChannel(channel) }
-  }, [showManager, profile])
-
-  useEffect(() => {
-    if (!showStats || !supabase || profile?.status !== 'approved') return
-    let active = true
-    setLeaderboards(null)
-    setLeaderboardsError(false)
-    setLeaderboardsLoading(true)
-    let timedOut = false
-    const timeoutId = window.setTimeout(() => {
-      timedOut = true
-      if (active) {
-        setLeaderboardsError(true)
-        setLeaderboardsLoading(false)
-      }
-    }, 12_000)
-    void (async () => {
-      try {
-        const { data, error } = await supabase.rpc('get_personal_leaderboards')
-        if (!active || timedOut) return
-        if (error) throw error
-        setLeaderboards(data as LeaderboardSnapshot | null)
-      } catch {
-        if (active && !timedOut) setLeaderboardsError(true)
-      } finally {
-        window.clearTimeout(timeoutId)
-        if (active && !timedOut) setLeaderboardsLoading(false)
-      }
-    })()
-    return () => { active = false; window.clearTimeout(timeoutId) }
-  }, [showStats, profile, refreshKey])
-
-  function openAuth(mode: 'join' | 'login') {
-    setAuthMode(mode)
-    setRequestSent(false)
-    setFormError('')
-    setShowJoin(true)
-  }
-
-  async function toggleSignup() {
-    if (!supabase) {
-      setRegistered((current) => !current)
-      setPlayers((current) => current.map((player) => player.id === 'demo-1' ? { ...player, registered: !registered } : player))
-      return
-    }
-    if (!user) { openAuth('login'); return }
-    if (profile?.status !== 'approved') { setNotice('בקשת ההצטרפות שלך עדיין ממתינה לאישור מנהל.'); return }
-    if (!registrationOpen) { setNotice('ההרשמה נסגרה.'); return }
-    setBusy(true)
-    const { error } = await supabase.rpc('set_weekly_signup', { p_join: !registered })
-    setBusy(false)
-    if (error) setNotice(error.message.includes('Signup is closed') ? 'ההרשמה נסגרה.' : error.message.includes('Signup was removed by a manager') ? 'מנהל ביטל את הרישום שלך לשבוע הזה.' : 'לא הצלחנו לעדכן את ההרשמה.')
-    else { setNotice(!registered ? 'נרשמת למשחק השבועי.' : 'ההרשמה שלך בוטלה.'); setRefreshKey((value) => value + 1) }
-  }
-
-  async function removeWeeklySignup(player: Player) {
-    if (!supabase || !currentMatchId || !canRemoveWeeklySignup) return
-    const playerName = `${player.first} ${player.last}`
-    const prompt = registrationOpen
-      ? `לבטל את הרישום של ${playerName} לשבוע הזה? הוא יוסר מהרשימה, לא יופיע בעדכון הנוכחות ולא יוכל להירשם שוב למחזור הזה. ההגרלה תתבצע כרגיל בסגירת ההרשמה.`
-      : `להסיר את ${playerName} מההרכב השבועי? ההגרלה לא תתבצע שוב; הבא בתור יעלה מקום אחד, והשחקן שהוסר לא יופיע בעדכון הנוכחות.`
-    if (!window.confirm(prompt)) return
-    setBusy(true)
-    const { error } = await supabase.rpc('manager_remove_match_signup', {
-      p_match_id: currentMatchId,
-      p_player_id: player.id,
-    })
-    setBusy(false)
-    if (error) {
-      setNotice(error.message.includes('Manager access required') ? 'הפעולה זמינה למנהלים בלבד.' : 'לא הצלחנו להסיר את הרישום. רעננו את העמוד ונסו שוב.')
-      return
-    }
-    setNotice(`הרישום של ${playerName} הוסר מהשבוע.`)
-    setRefreshKey((value) => value + 1)
-  }
-
-  async function submitAuth(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    setFormError('')
-    if (!supabase) { setRequestSent(true); return }
-    setBusy(true)
-    if (authMode === 'login') {
-      const { error } = await supabase.auth.signInWithPassword({ email, password })
-      setBusy(false)
-      if (error) setFormError('פרטי ההתחברות לא אומתו. בדקו את האימייל והסיסמה.')
-      else setShowJoin(false)
-      return
-    }
-    const { data, error } = await supabase.auth.signUp({
-      email,
-      password,
-      options: { data: { first_name: firstName, last_name: lastName, community_registered: community } },
-    })
-    setBusy(false)
-    if (error) { setFormError(error.message.includes('already registered') ? 'כבר קיים חשבון עם כתובת האימייל הזו.' : 'לא הצלחנו לשלוח את הבקשה. בדקו את הפרטים ונסו שוב.'); return }
-    setNeedsEmailConfirmation(!data.session)
-    setRequestSent(true)
-  }
-
-  async function signOut() {
-    if (supabase) await supabase.auth.signOut()
-    setShowManager(false)
-    setNotice('התנתקת מהחשבון.')
-  }
-
-  async function approveMember(id: string, approve: boolean) {
-    if (!supabase) return
-    const { error } = await supabase.rpc('request_approval', { p_player_id: id, p_approve: approve })
-    if (error) setNotice('לא הצלחנו לעדכן את בקשת ההצטרפות.')
-    else { setNotice(approve ? 'השחקן אושר.' : 'בקשת הה…3314 tokens truncated…visible') return
-      requestPending = true
-      const { data, error } = await supabase!.rpc('get_match_game_page', { p_week_start: gamePageWeek })
-      requestPending = false
-      if (!active) return
-      setGameLoading(false)
-      if (error) setNotice('לא הצלחנו לטעון את עמוד המשחק. נסו לרענן את העמוד.')
-      else setGamePage(data as MatchGamePage)
-    }
-    setGameLoading(true)
-    void load()
-    const timer = window.setInterval(() => void load(), 5_000)
-    return () => { active = false; window.clearInterval(timer) }
-  }, [showGame, gamePageWeek, refreshKey])
-
-  return (
-    <main className="page-shell">
-      <div className="preview-note"><span className="preview-dot" />{live ? 'מחובר למסד הנתונים · אזור ההרשמה פעיל' : 'תצוגה מקדימה · ההרשמות נשמרות רק בתצוגה הזו'}</div>
-      <header className="topbar">
-        <a className="brand" href="#home" aria-label="מועדון הכדורגל — עמוד הבית">
-          <span className="brand-mark" aria-hidden="true">⚽</span>
-          <span><strong>המשחק השבועי</strong><small>מועדון הכדורגל שלנו</small></span>
-        </a>
-        <div className="top-actions">
-          <button className="button button-quiet game-toggle" onClick={() => { setShowGame((open) => !open); setShowManager(false); setShowStats(false) }}>{showGame ? 'עמוד ההרשמה' : 'עמוד המשחק'}</button>
-          {profile?.status === 'approved' && <button className="button button-quiet stats-toggle" onClick={() => { setShowStats((open) => !open); setShowManager(false); setShowGame(false) }}>{showStats ? 'עמוד ההרשמה' : 'סטטיסטיקות אישיות'}</button>}
-          {profile?.role === 'manager' && profile.status === 'approved' && <button className="button button-quiet manager-toggle" onClick={() => { setShowManager((open) => !open); setShowStats(false); setShowGame(false) }}>{showManager ? 'עמוד ההרשמה' : 'לוח מנהל'}</button>}
-          {user ? <button className="button button-quiet desktop-join" onClick={signOut}>התנתקות</button> : <>
-            <button className="button button-quiet desktop-join" onClick={() => openAuth('login')}>התחברות</button>
-            <button className="button button-quiet desktop-join" onClick={() => openAuth('join')}>הצטרפות למועדון</button>
-          </>}
-          {user
-            ? <button className="button button-quiet mobile-menu" aria-label="התנתקות" onClick={signOut}>יציאה</button>
-            : <>
-              <button className="button button-quiet mobile-menu" onClick={() => openAuth('login')}>התחברות</button>
-              <button className="button button-quiet mobile-menu" aria-label="הצטרפות למועדון" onClick={() => openAuth('join')}>הצטרפות</button>
-            </>}
-        </div>
-      </header>
-
-      {showGame && <section className="match-game-panel">
-        <span className="section-kicker">עדכון בזמן אמת</span>
-        <h2>עמוד המשחק</h2>
-        {gameLoading && <p className="match-game-message">טוען את נתוני המשחק…</p>}
-        {!gameLoading && !gamePage && <p className="match-game-message">לא נמצאו נתוני משחק להצגה.</p>}
-        {!gameLoading && gamePage && (gamePage.status === 'not_created' || gamePage.status === 'signup') && <p className="match-game-message">נתוני המשחק ייטענו קרוב יותר למשחק.</p>}
-        {!gameLoading && gamePage && gamePage.status === 'selected' && !gamePage.game_open && <p className="match-game-message">ההרכב נקבע. עדכוני המשחק ייפתחו ביום שני {formatWeekDate(gamePage.week_start, 1)} בשעה 20:45.</p>}
-        {!gameLoading && gamePage && (gamePage.status === 'selected' || gamePage.status === 'completed') && <>
-          <div className="match-game-heading"><h3>יום שני {formatWeekDate(gamePage.week_start, 1)}</h3><span className={gamePage.game_open ? 'match-game-live' : gamePage.status === 'completed' ? 'match-game-closed' : 'match-game-upcoming'}>{gamePage.game_open ? 'המשחק פתוח לעדכונים' : gamePage.status === 'completed' ? 'המשחק הסתיים' : 'המשחק טרם התחיל'}</span></div>
-          {gamePage.can_report && <div className="match-game-actions match-game-goal-action"><button type="button" className="game-event-goal" disabled={gameActionBusy} onClick={() => openGoalEvent()}>נכבש גול</button></div>}
-          {!gamePage.can_report && gamePage.game_open && user && <p className="match-game-hint">אפשר לדווח רק מחשבון של שחקן שנרשם למשחק.</p>}
-          {!user && gamePage.game_open && <p className="match-game-hint">התחברו עם חשבון שנרשם למשחק כדי להוסיף אירועים.</p>}
-          {(gamePage.game_open || gamePage.status === 'completed') && <div className="match-game-history"><div className="list-heading"><h3>אירועי המשחק</h3><span>{gamePage.events.length} אירועים</span></div>
-            {gamePage.events.length ? <ol>{gamePage.events.map((event) => <li key={event.id}><span className="match-event-description">{event.event_type === 'assist' ? `בישול של ${event.scorer_name}` : `שער ל${event.scorer_name} · ${event.assister_name ? `בישל ${event.assister_name}` : 'ללא מבשל'}`}</span><span className="match-event-meta">דווח בשעה {formatEventTime(event.created_at)} על ידי {event.reported_by}{event.edited_by ? ` · נערך על ידי ${event.edited_by}` : ''}</span>{gamePage.is_manager && gamePage.game_open && event.event_type === 'goal' && <><button type="button" className="match-event-edit" disabled={gameActionBusy} onClick={() => openGoalEvent(event)}>עריכה</button><button type="button" className="match-event-cancel" disabled={gameActionBusy} onClick={() => void cancelGameEvent(event)}>בטל דיווח</button></>}</li>)}</ol> : <p className="match-game-message">עדיין לא נרשמו אירועים.</p>}
-          </div>}
-        </>}
-      </section>}
-
-      {!showManager && !showStats && !showGame && <>
-        <section className="hero" id="home">
-          <div className="hero-copy">
-            <div className="eyebrow"><span className="live-dot" /> {registrationOpen ? 'ההרשמה פתוחה עכשיו' : nextSignupBoundary.isPreparingSignup ? 'ההרשמה נפתחת ביום ראשון ב־09:00' : 'ההרשמה השבועית נסגרה'}</div>
-            <h1>נתראה<br /><em>על הדשא.</em></h1>
-            <p className="intro">משחק טוב מתחיל בקבוצה טובה. שריינו מקום למשחק השבועי שלנו.</p>
-            <div className="hero-meta">
-              <div className="meta-item"><span className="meta-icon">◷</span><span><small>{displayedSignupBoundary.label}</small><strong>{displayedSignupBoundary.date} · {displayedSignupBoundary.time}</strong></span></div>
-              <div className="meta-item"><span className="meta-icon">⌖</span><span><small>מיקום המשחק</small><strong>גינות שומרון</strong></span></div>
-            </div>
-            <div className="weather-forecast" aria-label={`תחזית מזג האוויר למשחק ביום שני ${weatherDate ? formatWeekDate(weatherDate) : ''}`}>
-              <div className="weather-heading">
-                <span className="weather-heading-icon" aria-hidden="true">☁</span>
-                <span><strong>תחזית למשחק</strong><small>יום שני {weatherDate ? formatWeekDate(weatherDate) : ''} · 23:00–21:00</small></span>
-              </div>
-              {weatherLoading && <p className="weather-message">טוען תחזית…</p>}
-              {weatherUnavailable && <p className="weather-message">התחזית לא זמינה כרגע.</p>}
-              {weatherForecast && <div className="weather-hours">
-                {weatherForecast.hours.map((hour) => <div className="weather-hour" key={hour.time}>
+        return { match…7344 tokens truncated…     {weatherForecast.hours.map((hour) => <div className="weather-hour" key={hour.time}>
                   <span className="weather-hour-time" dir="ltr">{hour.time}</span>
                   <strong>{hour.temperature}°</strong>
                   <span className="weather-hour-condition"><i aria-hidden="true">{getWeatherIcon(hour.weatherCode)}</i>{getWeatherDescription(hour.weatherCode)}</span>
                   <span className="weather-wind">{hour.windSpeed === null ? 'נתוני רוח לא זמינים' : `רוח ${hour.windSpeed} קמ״ש (${getWindStrength(hour.windSpeed)})`}</span>
-                  <span className="weather-gusts">{hour.windGusts === null ? '' : `משבים עד ${hour.windGusts} קמ״ש`}</span>
+                  <span className="weather-feels-like">{hour.apparentTemperature === null ? 'תחושה לא זמינה' : `מרגיש כמו ${hour.apparentTemperature}°`}</span>
                 </div>)}
               </div>}
             </div>
