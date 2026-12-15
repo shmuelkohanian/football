@@ -1,5 +1,5 @@
-Warning: truncated output (original token count: 21424)
-Total output lines: 1157
+Warning: truncated output (original token count: 21757)
+Total output lines: 1173
 
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import type { User } from '@supabase/supabase-js'
@@ -17,6 +17,19 @@ type MatchGamePlayer = { player_id: string; first_name: string; last_name: strin
 type MatchGameEvent = { id: string; scorer_id: string; scorer_name: string; assister_id: string | null; assister_name: string | null; event_type: 'goal' | 'assist'; reported_by: string; created_at: string; edited_by?: string | null; edited_at?: string | null }
 type MatchGamePage = { match_id: string | null; week_start: string; status: string; opens_at: string; game_open: boolean; can_report: boolean; is_manager: boolean; players: MatchGamePlayer[]; events: MatchGameEvent[] }
 type PendingGameEvent = { scorerId: string; assisterId: string | null; eventId: string; previousAt: string }
+
+function buildMatchLeaderboard(players: MatchGamePlayer[], metric: 'goals' | 'assists'): LeaderboardRow[] {
+  const ranked = players
+    .filter((player) => player[metric] > 0)
+    .sort((a, b) => b[metric] - a[metric] || a.first_name.localeCompare(b.first_name, 'he') || a.last_name.localeCompare(b.last_name, 'he'))
+  let place = 0
+  let previousTotal = -1
+  return ranked.map((player, index) => {
+    if (player[metric] !== previousTotal) place = index + 1
+    previousTotal = player[metric]
+    return { player_id: player.player_id, first_name: player.first_name, last_name: player.last_name, total: player[metric], place }
+  })
+}
 
 const weatherForecastCache = new Map<string, { fetchedAt: number; forecast: WeatherForecast }>()
 const WEATHER_CACHE_DURATION_MS = 60 * 60 * 1000
@@ -264,6 +277,8 @@ function App() {
   const selectedPlayers = useMemo(() => players.filter((player) => player.selectionRank != null && player.selectionRank <= signupCapacity).sort((a, b) => a.selectionRank! - b.selectionRank!), [players, signupCapacity])
   const additionalPlayers = useMemo(() => players.filter((player) => player.selectionRank != null && player.selectionRank > signupCapacity).sort((a, b) => a.selectionRank! - b.selectionRank!), [players, signupCapacity])
   const rankedOpenPlayers = useMemo(() => [...players].sort((a, b) => (a.selectionRank ?? Number.MAX_SAFE_INTEGER) - (b.selectionRank ?? Number.MAX_SAFE_INTEGER) || (a.signupTime ?? '').localeCompare(b.signupTime ?? '')), [players])
+  const gameGoalLeaderboard = useMemo(() => buildMatchLeaderboard(gamePage?.players ?? [], 'goals'), [gamePage?.players])
+  const gameAssistLeaderboard = useMemo(() => buildMatchLeaderboard(gamePage?.players ?? [], 'assists'), [gamePage?.players])
   const alphabeticalGamePlayers = useMemo(() => [...(gamePage?.players ?? [])].sort((a, b) => a.first_name.localeCompare(b.first_name, 'he') || a.last_name.localeCompare(b.last_name, 'he')), [gamePage?.players])
   const latestClosedMatch = useMemo(() => managerMatches[0]?.status !== 'signup' ? managerMatches[0] : undefined, [managerMatches])
   const nextSignupBoundary = useMemo(() => {
@@ -497,21 +512,7 @@ function App() {
       const matches = matchesResponse.data ?? []
       const ids = matches.map((match) => match.id)
       if (!ids.length) { setManagerMatches([]); return }
-      const { data: entries } = await supabase!.from('match_entries').select('match_id, player_id, result, selection_rank, attendance_status, goals, assists').in('match_id', ids).is('cancelled_at', null).not('selection_rank', 'is', null).order('selection_rank')
-      const draftsResponse = await supabase!.from('match_attendance_drafts').select('match_id, player_id, status').in('match_id', ids)
-      if (draftsResponse.error) {
-        if (active) {
-          setManagerMatches([])
-          setNotice('לא הצלחנו לטעון את טיוטת הנוכחות השמורה.')
-        }
-        return
-      }
-      const playerIds = [...new Set((entries ?? []).map((entry) => entry.player_id))]
-      const { data: names } = playerIds.length
-        ? await supabase!.from('profiles').select('id, first_name, last_name').in('id', playerIds)
-        : { data: [] }
-      const selectedMatches = matches.filter((match) => match.status === 'selected')
-   …7424 tokens truncated…an className="weather-hour-time" dir="ltr">{hour.time}</span>
+      const { data: entries } = await supabase!.from('match_entries').sele…7757 tokens truncated…an className="weather-hour-time" dir="ltr">{hour.time}</span>
                   <strong>{hour.temperature}°</strong>
                   <span className="weather-hour-condition"><i aria-hidden="true">{getWeatherIcon(hour.weatherCode)}</i>{getWeatherDescription(hour.weatherCode)}</span>
                   <span className="weather-wind">{hour.windSpeed === null ? 'נתוני רוח לא זמינים' : `רוח ${hour.windSpeed} קמ״ש (${getWindStrength(hour.windSpeed)})`}</span>

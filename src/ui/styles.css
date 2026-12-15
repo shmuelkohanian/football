@@ -158,6 +158,9 @@
 .match-game-actions .game-event-assist{background:#eef0e8}
 .match-game-actions button:disabled,.match-event-cancel:disabled{opacity:.5;cursor:wait}
 .match-game-hint,.match-game-message{padding:16px 0;color:#77827a;font-size:14px;line-height:1.6}
+.match-game-summary{margin-top:24px;padding:20px 24px;background:#fbfcf8;border:1px solid #dfe5dc;border-radius:9px;border-top:4px solid #66865a}
+.match-game-summary .list-heading{margin:0 0 8px}
+.match-game-summary .personal-stats-grid{margin-top:0}
 .match-game-history{margin-top:30px;padding:20px 24px;background:#fbfcf8;border:1px solid #dfe5dc;border-radius:9px;border-top:4px solid #708b9d}
 .match-game-history .list-heading{margin:0 0 8px}
 .match-game-history ol{list-style:none;margin:0;padding:0}
@@ -176,4 +179,4 @@
 .game-event-modal .modal-close{position:absolute;top:12px;left:14px}
 .game-confirm-modal p{font-size:14px;color:#6f7a72;line-height:1.6}
 .game-confirm-actions{display:flex;gap:10px;justify-content:flex-start;margin-top:20px}
-@media(max-width:760px){.match-game-panel{padding:24px 18px;margin-top:28px}.match-game-panel>h2{font-size:25px}.match-game-actions button{flex:1;min-height:42px}.match-game-actions{width:100%}.match-game-goal-action{justify-content:stretch}.match-game-history{padding:15px 13px}.match-game-history li{align-items:flex-start;flex-wrap:wrap;gap:5px 10px}.match-event-description{width:100%}.match-event-meta{font-size:11px}.match-event-cancel{margin-inline-start:0;padding:6px 9px}}
+@media(max-width:760px){.match-game-panel{padding:24px 18px;margin-top:28px}.match-game-panel>h2{font-size:25px}.match-game-actions button{flex:1;min-height:42px}.match-game-actions{width:100%}.match-game-goal-action{justify-content:stretch}.match-game-summary,.match-game-history{padding:15px 13px}.match-game-history li{align-items:flex-start;flex-wrap:wrap;gap:5px 10px}.match-event-description{width:100%}.match-event-meta{font-size:11px}.match-event-cancel{margin-inline-start:0;padding:6px 9px}}
