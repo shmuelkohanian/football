@@ -1,5 +1,5 @@
-Warning: truncated output (original token count: 21344)
-Total output lines: 1156
+Warning: truncated output (original token count: 21424)
+Total output lines: 1157
 
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import type { User } from '@supabase/supabase-js'
@@ -264,6 +264,7 @@ function App() {
   const selectedPlayers = useMemo(() => players.filter((player) => player.selectionRank != null && player.selectionRank <= signupCapacity).sort((a, b) => a.selectionRank! - b.selectionRank!), [players, signupCapacity])
   const additionalPlayers = useMemo(() => players.filter((player) => player.selectionRank != null && player.selectionRank > signupCapacity).sort((a, b) => a.selectionRank! - b.selectionRank!), [players, signupCapacity])
   const rankedOpenPlayers = useMemo(() => [...players].sort((a, b) => (a.selectionRank ?? Number.MAX_SAFE_INTEGER) - (b.selectionRank ?? Number.MAX_SAFE_INTEGER) || (a.signupTime ?? '').localeCompare(b.signupTime ?? '')), [players])
+  const alphabeticalGamePlayers = useMemo(() => [...(gamePage?.players ?? [])].sort((a, b) => a.first_name.localeCompare(b.first_name, 'he') || a.last_name.localeCompare(b.last_name, 'he')), [gamePage?.players])
   const latestClosedMatch = useMemo(() => managerMatches[0]?.status !== 'signup' ? managerMatches[0] : undefined, [managerMatches])
   const nextSignupBoundary = useMemo(() => {
     const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Jerusalem', weekday: 'short', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' }).formatToParts(now)
@@ -510,10 +511,7 @@ function App() {
         ? await supabase!.from('profiles').select('id, first_name, last_name').in('id', playerIds)
         : { data: [] }
       const selectedMatches = matches.filter((match) => match.status === 'selected')
-      const eventPages = await Promise.all(selectedMatches.map(async (match) => {
-        const { data, error } = await supabase!.rpc('get_match_game_page', { p_week_start: match.week_start })
-        return { match…7344 tokens truncated…     {weatherForecast.hours.map((hour) => <div className="weather-hour" key={hour.time}>
-                  <span className="weather-hour-time" dir="ltr">{hour.time}</span>
+   …7424 tokens truncated…an className="weather-hour-time" dir="ltr">{hour.time}</span>
                   <strong>{hour.temperature}°</strong>
                   <span className="weather-hour-condition"><i aria-hidden="true">{getWeatherIcon(hour.weatherCode)}</i>{getWeatherDescription(hour.weatherCode)}</span>
                   <span className="weather-wind">{hour.windSpeed === null ? 'נתוני רוח לא זמינים' : `רוח ${hour.windSpeed} קמ״ש (${getWindStrength(hour.windSpeed)})`}</span>
@@ -613,7 +611,7 @@ function App() {
             const allMarked = attendanceValid(match)
             return <div className="attendance-match" key={match.id}><h4>{formatWeekDate(match.week_start)} · טיוטת הסימונים נשמרת אוטומטית; העדכון הסופי טרם נשמר</h4>
               {match.players.length ? <>
-                {match.players.map((player) => {
+                {[...match.players].sort((a, b) => a.first.localeCompare(b.first, 'he') || a.last.localeCompare(b.last, 'he')).map((player) => {
                   const statsVisible = player.attendanceStatus === 'attended' || player.attendanceStatus === 'late' || player.attendanceStatus === 'player_16'
                   const goalsInvalid = statsVisible && !isValidStatInput(player.goalsInput)
                   const assistsInvalid = statsVisible && !isValidStatInput(player.assistsInput)
@@ -652,7 +650,7 @@ function App() {
       {notice && <div className="notice" role="status"><span>{notice}</span><button aria-label="סגירה" onClick={() => setNotice('')}>×</button></div>}
       <footer className="footer"><span>כדורגל זה יותר ממשחק.</span><span>נפגשים על הדשא <b>·</b> כל שבוע</span><a className="weather-attribution" href="https://open-meteo.com/" target="_blank" rel="noreferrer">נתוני תחזית: Open-Meteo</a></footer>
 
-      {showGoalEventModal && gamePage && <div className="modal-backdrop" role="presentation" onClick={() => { if (!gameActionBusy) { setShowGoalEventModal(false); setEditingGameEvent(null) } }}><section className="game-confirm-modal game-event-modal" role="dialog" aria-modal="true" aria-labelledby="goal-event-title" onClick={(event) => event.stopPropagation()}><button type="button" className="modal-close" aria-label="סגירה" disabled={gameActionBusy} onClick={() => { setShowGoalEventModal(false); setEditingGameEvent(null) }}>×</button><h2 id="goal-event-title">{editingGameEvent ? 'עריכת אירוע' : 'דיווח על שער'}</h2><label>כבש<select value={goalScorerId} onChange={(event) => setGoalScorerId(event.target.value)}><option value="">בחירת כובש</option>{gamePage.players.map((player) => <option key={player.player_id} value={player.player_id}>{player.first_name} {player.last_name}</option>)}</select></label><label>בישל<select value={goalAssisterId} onChange={(event) => setGoalAssisterId(event.target.value)}><option value="">ללא מבשל</option>{gamePage.players.filter((player) => player.player_id !== goalScorerId).map((player) => <option key={player.player_id} value={player.player_id}>{player.first_name} {player.last_name}</option>)}</select></label><div className="game-confirm-actions"><button type="button" className="button button-quiet" disabled={gameActionBusy} onClick={() => { setShowGoalEventModal(false); setEditingGameEvent(null) }}>ביטול</button><button type="button" className="button button-primary" disabled={gameActionBusy || !goalScorerId} onClick={() => editingGameEvent ? void editGameEvent() : void saveGoalEvent()}>{gameActionBusy ? 'שומרים…' : 'שמור'}</button></div></section></div>}
+      {showGoalEventModal && gamePage && <div className="modal-backdrop" role="presentation" onClick={() => { if (!gameActionBusy) { setShowGoalEventModal(false); setEditingGameEvent(null) } }}><section className="game-confirm-modal game-event-modal" role="dialog" aria-modal="true" aria-labelledby="goal-event-title" onClick={(event) => event.stopPropagation()}><button type="button" className="modal-close" aria-label="סגירה" disabled={gameActionBusy} onClick={() => { setShowGoalEventModal(false); setEditingGameEvent(null) }}>×</button><h2 id="goal-event-title">{editingGameEvent ? 'עריכת אירוע' : 'דיווח על שער'}</h2><label>כבש<select value={goalScorerId} onChange={(event) => setGoalScorerId(event.target.value)}><option value="">בחירת כובש</option>{alphabeticalGamePlayers.map((player) => <option key={player.player_id} value={player.player_id}>{player.first_name} {player.last_name}</option>)}</select></label><label>בישל<select value={goalAssisterId} onChange={(event) => setGoalAssisterId(event.target.value)}><option value="">ללא מבשל</option>{alphabeticalGamePlayers.filter((player) => player.player_id !== goalScorerId).map((player) => <option key={player.player_id} value={player.player_id}>{player.first_name} {player.last_name}</option>)}</select></label><div className="game-confirm-actions"><button type="button" className="button button-quiet" disabled={gameActionBusy} onClick={() => { setShowGoalEventModal(false); setEditingGameEvent(null) }}>ביטול</button><button type="button" className="button button-primary" disabled={gameActionBusy || !goalScorerId} onClick={() => editingGameEvent ? void editGameEvent() : void saveGoalEvent()}>{gameActionBusy ? 'שומרים…' : 'שמור'}</button></div></section></div>}
       {pendingGameEvent && gamePage && <div className="modal-backdrop" role="presentation" onClick={() => { if (!gameActionBusy) setPendingGameEvent(null) }}><section className="game-confirm-modal" role="dialog" aria-modal="true" aria-labelledby="game-confirm-title" onClick={(event) => event.stopPropagation()}><h2 id="game-confirm-title">לשחקן זה סומן שער בחצי הדקה האחרונה</h2><p>{gamePage.players.find((player) => player.player_id === pendingGameEvent.scorerId)?.first_name} {gamePage.players.find((player) => player.player_id === pendingGameEvent.scorerId)?.last_name} · האירוע הקודם דווח ב־{formatEventTime(pendingGameEvent.previousAt)}.</p><p>האם הוא כבש שוב?</p><div className="game-confirm-actions"><button type="button" className="button button-quiet" disabled={gameActionBusy} onClick={() => setPendingGameEvent(null)}>לא</button><button type="button" className="button button-primary" disabled={gameActionBusy} onClick={() => void saveGoalEvent(true)}>{gameActionBusy ? 'שומרים…' : 'כן'}</button></div></section></div>}
 
       {showJoin && <div className="modal-backdrop" role="presentation" onClick={() => setShowJoin(false)}>
