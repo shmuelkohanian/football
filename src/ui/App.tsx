@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 21757)
-Total output lines: 1173
-
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import type { User } from '@supabase/supabase-js'
 import { supabase } from '../lib/supabase'
@@ -17,6 +14,7 @@ type MatchGamePlayer = { player_id: string; first_name: string; last_name: strin
 type MatchGameEvent = { id: string; scorer_id: string; scorer_name: string; assister_id: string | null; assister_name: string | null; event_type: 'goal' | 'assist'; reported_by: string; created_at: string; edited_by?: string | null; edited_at?: string | null }
 type MatchGamePage = { match_id: string | null; week_start: string; status: string; opens_at: string; game_open: boolean; can_report: boolean; is_manager: boolean; players: MatchGamePlayer[]; events: MatchGameEvent[] }
 type PendingGameEvent = { scorerId: string; assisterId: string | null; eventId: string; previousAt: string }
+type AuthStep = 'credentials' | 'forgot-password' | 'reset-email-sent' | 'choose-password' | 'password-updated'
 
 function buildMatchLeaderboard(players: MatchGamePlayer[], metric: 'goals' | 'assists'): LeaderboardRow[] {
   const ranked = players
@@ -235,10 +233,12 @@ function App() {
   const [openSignupWeek, setOpenSignupWeek] = useState<string | null>(null)
   const [showJoin, setShowJoin] = useState(false)
   const [authMode, setAuthMode] = useState<'join' | 'login'>('join')
+  const [authStep, setAuthStep] = useState<AuthStep>('credentials')
   const [firstName, setFirstName] = useState('')
   const [lastName, setLastName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [passwordConfirmation, setPasswordConfirmation] = useState('')
   const [community, setCommunity] = useState(false)
   const [requestSent, setRequestSent] = useState(false)
   const [needsEmailConfirmation, setNeedsEmailConfirmation] = useState(false)
@@ -382,9 +382,18 @@ function App() {
     supabase.auth.getSession().then(({ data }) => {
       if (active) setUser(data.session?.user ?? null)
     })
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       setUser(session?.user ?? null)
       setProfile(null)
+      if (event === 'PASSWORD_RECOVERY') {
+        setAuthMode('login')
+        setAuthStep('choose-password')
+        setRequestSent(false)
+        setPassword('')
+        setPasswordConfirmation('')
+        setFormError('')
+        setShowJoin(true)
+      }
     })
     return () => {
       active = false
@@ -512,7 +521,532 @@ function App() {
       const matches = matchesResponse.data ?? []
       const ids = matches.map((match) => match.id)
       if (!ids.length) { setManagerMatches([]); return }
-      const { data: entries } = await supabase!.from('match_entries').sele…7757 tokens truncated…an className="weather-hour-time" dir="ltr">{hour.time}</span>
+      const { data: entries } = await supabase!.from('match_entries').select('match_id, player_id, result, selection_rank, attendance_status, goals, assists').in('match_id', ids).is('cancelled_at', null).not('selection_rank', 'is', null).order('selection_rank')
+      const draftsResponse = await supabase!.from('match_attendance_drafts').select('match_id, player_id, status').in('match_id', ids)
+      if (draftsResponse.error) {
+        if (active) {
+          setManagerMatches([])
+          setNotice('לא הצלחנו לטעון את טיוטת הנוכחות השמורה.')
+        }
+        return
+      }
+      const playerIds = [...new Set((entries ?? []).map((entry) => entry.player_id))]
+      const { data: names } = playerIds.length
+        ? await supabase!.from('profiles').select('id, first_name, last_name').in('id', playerIds)
+        : { data: [] }
+      const selectedMatches = matches.filter((match) => match.status === 'selected')
+      const eventPages = await Promise.all(selectedMatches.map(async (match) => {
+        const { data, error } = await supabase!.rpc('get_match_game_page', { p_week_start: match.week_start })
+        return { matchId: match.id, page: error ? null : data as MatchGamePage }
+      }))
+      if (!active) return
+      const nameMap = new Map((names ?? []).map((item) => [item.id, item]))
+      const attendanceDraftMap = new Map((draftsResponse.data ?? []).map((draft) => [`${draft.match_id}:${draft.player_id}`, draft.status as AttendanceStatus]))
+      const eventTotals = new Map(eventPages.flatMap(({ matchId, page }) => page?.players.map((player) => [`${matchId}:${player.player_id}`, player] as const) ?? []))
+      setManagerMatches(matches.map((match) => ({
+        id: match.id,
+        week_start: match.week_start,
+        status: match.status,
+        players: (entries ?? []).filter((entry) => entry.match_id === match.id).flatMap((entry) => {
+          const name = nameMap.get(entry.player_id)
+          const eventTotalsForPlayer = eventTotals.get(`${match.id}:${entry.player_id}`)
+          const savedStatus = entry.attendance_status as AttendanceStatus | null
+          const legacyStatus = entry.result === 'attended' || entry.result === 'no_show' ? entry.result as AttendanceStatus : null
+          const attendanceStatus = match.status === 'selected'
+            ? attendanceDraftMap.get(`${match.id}:${entry.player_id}`) ?? null
+            : savedStatus ?? legacyStatus
+          return name ? [{ id: entry.player_id, first: name.first_name, last: name.last_name, attended: 0, late: 0, missed: 0, registered: true, result: entry.result, attendanceStatus, goalsInput: eventTotalsForPlayer ? String(eventTotalsForPlayer.goals) : String(entry.goals ?? 0), assistsInput: eventTotalsForPlayer ? String(eventTotalsForPlayer.assists) : String(entry.assists ?? 0) }] : []
+        }),
+      })))
+    }
+    void loadManagerBoard()
+    return () => { active = false }
+  }, [showManager, profile, refreshKey, signupCapacity, nextSignupBoundary.isOpen])
+
+  useEffect(() => {
+    if (!supabase || !showManager || profile?.role !== 'manager' || profile.status !== 'approved') return
+    const channel = supabase
+      .channel('manager-attendance-drafts')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'match_attendance_drafts' }, (payload) => {
+        if (payload.eventType === 'DELETE') return
+        const draft = payload.new as { match_id: string; player_id: string; status: AttendanceStatus }
+        setManagerMatches((current) => current.map((match) => match.id === draft.match_id
+          ? { ...match, players: match.players.map((player) => player.id === draft.player_id ? { ...player, attendanceStatus: draft.status } : player) }
+          : match))
+      })
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'matches' }, (payload) => {
+        const match = payload.new as { id: string; status: string }
+        if (match.status === 'completed') setRefreshKey((value) => value + 1)
+      })
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') setRefreshKey((value) => value + 1)
+      })
+    return () => { void supabase!.removeChannel(channel) }
+  }, [showManager, profile])
+
+  useEffect(() => {
+    if (!showStats || !supabase || profile?.status !== 'approved') return
+    let active = true
+    setLeaderboards(null)
+    setLeaderboardsError(false)
+    setLeaderboardsLoading(true)
+    let timedOut = false
+    const timeoutId = window.setTimeout(() => {
+      timedOut = true
+      if (active) {
+        setLeaderboardsError(true)
+        setLeaderboardsLoading(false)
+      }
+    }, 12_000)
+    void (async () => {
+      try {
+        const { data, error } = await supabase.rpc('get_personal_leaderboards')
+        if (!active || timedOut) return
+        if (error) throw error
+        setLeaderboards(data as LeaderboardSnapshot | null)
+      } catch {
+        if (active && !timedOut) setLeaderboardsError(true)
+      } finally {
+        window.clearTimeout(timeoutId)
+        if (active && !timedOut) setLeaderboardsLoading(false)
+      }
+    })()
+    return () => { active = false; window.clearTimeout(timeoutId) }
+  }, [showStats, profile, refreshKey])
+
+  function openAuth(mode: 'join' | 'login') {
+    setAuthMode(mode)
+    setAuthStep('credentials')
+    setRequestSent(false)
+    setFormError('')
+    setShowJoin(true)
+  }
+
+  async function requestPasswordReset(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setFormError('')
+    if (!supabase) { setFormError('איפוס סיסמה אינו זמין כרגע. נסו שוב מאוחר יותר.'); return }
+    setBusy(true)
+    const { error } = await supabase.auth.resetPasswordForEmail(email, {
+      redirectTo: `${window.location.origin}/?password-reset=1`,
+    })
+    setBusy(false)
+    if (error) { setFormError('לא הצלחנו לשלוח קישור כרגע. בדקו את כתובת האימייל ונסו שוב מאוחר יותר.'); return }
+    setAuthStep('reset-email-sent')
+  }
+
+  async function updateRecoveredPassword(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setFormError('')
+    if (password.length < 8) { setFormError('הסיסמה צריכה להכיל לפחות 8 תווים.'); return }
+    if (password !== passwordConfirmation) { setFormError('הסיסמאות אינן תואמות.'); return }
+    if (!supabase) { setFormError('איפוס סיסמה אינו זמין כרגע. נסו שוב מאוחר יותר.'); return }
+    setBusy(true)
+    const { error } = await supabase.auth.updateUser({ password })
+    setBusy(false)
+    if (error) { setFormError('לא הצלחנו לעדכן את הסיסמה. ייתכן שהקישור פג תוקף; בקשו קישור חדש.'); return }
+    setPassword('')
+    setPasswordConfirmation('')
+    setAuthStep('password-updated')
+  }
+
+  async function toggleSignup() {
+    if (!supabase) {
+      setRegistered((current) => !current)
+      setPlayers((current) => current.map((player) => player.id === 'demo-1' ? { ...player, registered: !registered } : player))
+      return
+    }
+    if (!user) { openAuth('login'); return }
+    if (profile?.status !== 'approved') { setNotice('בקשת ההצטרפות שלך עדיין ממתינה לאישור מנהל.'); return }
+    if (!registrationOpen) { setNotice('ההרשמה נסגרה.'); return }
+    setBusy(true)
+    const { error } = await supabase.rpc('set_weekly_signup', { p_join: !registered })
+    setBusy(false)
+    if (error) setNotice(error.message.includes('Signup is closed') ? 'ההרשמה נסגרה.' : error.message.includes('Signup was removed by a manager') ? 'מנהל ביטל את הרישום שלך לשבוע הזה.' : 'לא הצלחנו לעדכן את ההרשמה.')
+    else { setNotice(!registered ? 'נרשמת למשחק השבועי.' : 'ההרשמה שלך בוטלה.'); setRefreshKey((value) => value + 1) }
+  }
+
+  async function removeWeeklySignup(player: Player) {
+    if (!supabase || !currentMatchId || !canRemoveWeeklySignup) return
+    const playerName = `${player.first} ${player.last}`
+    const prompt = registrationOpen
+      ? `לבטל את הרישום של ${playerName} לשבוע הזה? הוא יוסר מהרשימה, לא יופיע בעדכון הנוכחות ולא יוכל להירשם שוב למחזור הזה. ההגרלה תתבצע כרגיל בסגירת ההרשמה.`
+      : `להסיר את ${playerName} מההרכב השבועי? ההגרלה לא תתבצע שוב; הבא בתור יעלה מקום אחד, והשחקן שהוסר לא יופיע בעדכון הנוכחות.`
+    if (!window.confirm(prompt)) return
+    setBusy(true)
+    const { error } = await supabase.rpc('manager_remove_match_signup', {
+      p_match_id: currentMatchId,
+      p_player_id: player.id,
+    })
+    setBusy(false)
+    if (error) {
+      setNotice(error.message.includes('Manager access required') ? 'הפעולה זמינה למנהלים בלבד.' : 'לא הצלחנו להסיר את הרישום. רעננו את העמוד ונסו שוב.')
+      return
+    }
+    setNotice(`הרישום של ${playerName} הוסר מהשבוע.`)
+    setRefreshKey((value) => value + 1)
+  }
+
+  async function submitAuth(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setFormError('')
+    if (!supabase) { setRequestSent(true); return }
+    setBusy(true)
+    if (authMode === 'login') {
+      const { error } = await supabase.auth.signInWithPassword({ email, password })
+      setBusy(false)
+      if (error) setFormError('פרטי ההתחברות לא אומתו. בדקו את האימייל והסיסמה.')
+      else setShowJoin(false)
+      return
+    }
+    const { data, error } = await supabase.auth.signUp({
+      email,
+      password,
+      options: { data: { first_name: firstName, last_name: lastName, community_registered: community } },
+    })
+    setBusy(false)
+    if (error) { setFormError(error.message.includes('already registered') ? 'כבר קיים חשבון עם כתובת האימייל הזו.' : 'לא הצלחנו לשלוח את הבקשה. בדקו את הפרטים ונסו שוב.'); return }
+    setNeedsEmailConfirmation(!data.session)
+    setRequestSent(true)
+  }
+
+  async function signOut() {
+    if (supabase) await supabase.auth.signOut()
+    setShowManager(false)
+    setNotice('התנתקת מהחשבון.')
+  }
+
+  async function approveMember(id: string, approve: boolean) {
+    if (!supabase) return
+    const { error } = await supabase.rpc('request_approval', { p_player_id: id, p_approve: approve })
+    if (error) setNotice('לא הצלחנו לעדכן את בקשת ההצטרפות.')
+    else { setNotice(approve ? 'השחקן אושר.' : 'בקשת ההצטרפות נדחתה.'); setRefreshKey((value) => value + 1) }
+  }
+
+  async function revokeApproval(member: Profile) {
+    if (!supabase || member.id === user?.id) return
+    if (!window.confirm(`להסיר את ${member.first_name} ${member.last_name} מהקבוצה? החשבון יועבר לבקשות הממתינות.`)) return
+    const { error } = await supabase.rpc('revoke_member_approval', { p_player_id: member.id })
+    if (error) setNotice('לא הצלחנו להסיר את האישור.')
+    else { setOpenMemberMenuId(null); setNotice(`${member.first_name} ${member.last_name} הועבר לבקשות הממתינות.`); setRefreshKey((value) => value + 1) }
+  }
+
+  async function changeMemberRole(member: Profile, role: Profile['role']) {
+    if (!supabase || member.id === user?.id) return
+    const action = role === 'manager' ? 'להפוך למנהל' : 'להסיר את הרשאת המנהל של'
+    if (!window.confirm(`${action} ${member.first_name} ${member.last_name}?`)) return
+    const { error } = await supabase.rpc('set_member_role', { p_player_id: member.id, p_role: role })
+    if (error) setNotice('לא הצלחנו לעדכן את הרשאת המשתמש.')
+    else { setOpenMemberMenuId(null); setNotice(role === 'manager' ? `${member.first_name} ${member.last_name} הוגדר כמנהל.` : `הרשאת המנהל של ${member.first_name} ${member.last_name} הוסרה.`); setRefreshKey((value) => value + 1) }
+  }
+
+  async function addAbsence(member: Profile) {
+    if (!supabase || registrationOpen) return
+    if (!window.confirm(`לסמן את ${member.first_name} ${member.last_name} כמי שנרשם ולא הגיע בהרשמה האחרונה שנסגרה?`)) return
+    const { error } = await supabase.rpc('add_absence_for_closed_signup', { p_player_id: member.id })
+    if (error) setNotice(error.message.includes('No eligible player') ? 'המשתמש לא נבחר בהרכב האחרון שנסגר.' : 'לא הצלחנו להוסיף את ההיעדרות.')
+    else { setOpenMemberMenuId(null); setNotice(`ההיעדרות של ${member.first_name} ${member.last_name} נשמרה להרשמה האחרונה שנסגרה.`); setRefreshKey((value) => value + 1) }
+  }
+
+  async function markAttendance(matchId: string, playerId: string, attendanceStatus: AttendanceStatus) {
+    if (!supabase) return
+    const draftKey = `${matchId}:${playerId}`
+    if (savingAttendanceDrafts.has(draftKey)) return
+    setSavingAttendanceDrafts((current) => new Set(current).add(draftKey))
+    setManagerMatches((current) => current.map((match) => match.id === matchId
+      ? { ...match, players: match.players.map((player) => player.id === playerId ? { ...player, attendanceStatus } : player) }
+      : match))
+    const { error } = await supabase.rpc('save_match_attendance_draft', {
+      p_match_id: matchId,
+      p_player_id: playerId,
+      p_status: attendanceStatus,
+    })
+    setSavingAttendanceDrafts((current) => { const next = new Set(current); next.delete(draftKey); return next })
+    if (error) {
+      setNotice('לא הצלחנו לשמור את סימון הנוכחות. נסו שוב.')
+      setRefreshKey((value) => value + 1)
+    }
+  }
+
+  function markAttendanceStat(matchId: string, playerId: string, field: 'goalsInput' | 'assistsInput', value: string) {
+    setManagerMatches((current) => current.map((match) => match.id === matchId
+      ? { ...match, players: match.players.map((player) => player.id === playerId ? { ...player, [field]: value } : player) }
+      : match))
+  }
+
+  async function saveAttendance(match: ManagerMatch) {
+    if (!supabase || match.players.length === 0 || match.players.some((player) => player.attendanceStatus === null || ((player.attendanceStatus === 'attended' || player.attendanceStatus === 'late' || player.attendanceStatus === 'player_16') && (!isValidStatInput(player.goalsInput) || !isValidStatInput(player.assistsInput))))) return
+    setBusy(true)
+    const { error } = await supabase.rpc('save_match_attendance', {
+      p_match_id: match.id,
+      p_attendance: match.players.map((player) => ({
+        player_id: player.id,
+        goals: player.attendanceStatus === 'attended' || player.attendanceStatus === 'late' || player.attendanceStatus === 'player_16' ? Number(player.goalsInput || 0) : 0,
+        assists: player.attendanceStatus === 'attended' || player.attendanceStatus === 'late' || player.attendanceStatus === 'player_16' ? Number(player.assistsInput || 0) : 0,
+      })),
+    })
+    setBusy(false)
+    if (error) setNotice('לא הצלחנו לשמור את הנוכחות. נסו שוב.')
+    else { setNotice(`הנוכחות למשחק מ־${formatWeekDate(match.week_start)} נשמרה.`); setRefreshKey((value) => value + 1) }
+  }
+
+  const userIsRegistered = live ? Boolean(user && registered) : registered
+  const displayedPlayerCount = registrationOpen ? registeredCount : selectedPlayers.length
+  const canSignUp = !nextSignupBoundary.isPreparingSignup && (!live || (user !== null && profile?.status === 'approved' && registrationOpen))
+  async function copyWeeklyLineup() {
+    const rankedClosedPlayers = [...players].filter((player) => player.selectionRank != null).sort((a, b) => a.selectionRank! - b.selectionRank!)
+    const selected = rankedClosedPlayers.filter((player) => player.selectionRank! <= signupCapacity)
+    const sixteenth = rankedClosedPlayers.find((player) => player.selectionRank! === signupCapacity + 1)
+    const waiting = rankedClosedPlayers.filter((player) => player.selectionRank! > signupCapacity + 1)
+    const numberedNames = (items: Player[]) => items.map((player, index) => `${index + 1}. ${player.first} ${player.last}`)
+    const lines = [
+      '*ההרכב שנבחר:*',
+      ...numberedNames(selected),
+      '',
+      '*שחקן 16:*',
+      sixteenth ? `${sixteenth.first} ${sixteenth.last}` : 'אין',
+      '',
+      '*רשימת המתנה:*',
+      ...(waiting.length ? numberedNames(waiting) : ['אין']),
+    ].join('\n')
+    try {
+      await navigator.clipboard.writeText(lines)
+    } catch {
+      const textarea = document.createElement('textarea')
+      textarea.value = lines
+      textarea.style.position = 'fixed'
+      textarea.style.opacity = '0'
+      document.body.append(textarea)
+      textarea.select()
+      const copied = document.execCommand('copy')
+      textarea.remove()
+      if (!copied) {
+        setNotice('לא הצלחנו להעתיק את ההרכב.')
+        return
+      }
+    }
+    setNotice('ההרכב השבועי הועתק.')
+  }
+
+  async function openAddPlayer() {
+    if (!supabase || !canAddWeeklyPlayer || !currentMatchId) return
+    setAddingPlayer(true)
+    setNotice('')
+    const [profilesResponse, entriesResponse] = await Promise.all([
+      supabase.from('profiles').select('id, first_name, last_name, status, role').eq('status', 'approved').eq('role', 'player').order('first_name').order('last_name'),
+      supabase.from('match_entries').select('player_id').eq('match_id', currentMatchId).is('cancelled_at', null),
+    ])
+    setAddingPlayer(false)
+    if (profilesResponse.error || entriesResponse.error || !profilesResponse.data || !entriesResponse.data) {
+      setNotice('לא הצלחנו לטעון את רשימת השחקנים. נסו שוב.')
+      return
+    }
+    const activeIds = new Set(entriesResponse.data.map((entry) => entry.player_id))
+    setAddPlayerCandidates(profilesResponse.data.filter((candidate) => !activeIds.has(candidate.id)))
+    setAddPlayerSelection(null)
+    setAddPlayerConfirmation(null)
+    setShowAddPlayer(true)
+  }
+
+  async function confirmAddWeeklyPlayer() {
+    if (!supabase || !currentMatchId || !addPlayerConfirmation || !canAddWeeklyPlayer) return
+    setAddingPlayer(true)
+    const { error } = await supabase.rpc('manager_add_player_to_final_roster', {
+      p_match_id: currentMatchId,
+      p_player_id: addPlayerConfirmation.id,
+    })
+    setAddingPlayer(false)
+    if (error) {
+      setAddPlayerConfirmation(null)
+      setNotice(error.message.includes('already') ? 'השחקן כבר מופיע ברשימה.' : 'לא הצלחנו להוסיף את השחקן. נסו לרענן ולבדוק את הרשימה.')
+      setRefreshKey((key) => key + 1)
+      return
+    }
+    setShowAddPlayer(false)
+    setAddPlayerConfirmation(null)
+    setAddPlayerSelection(null)
+    setNotice(`${addPlayerConfirmation.first_name} ${addPlayerConfirmation.last_name} נוסף לסוף הרשימה.`)
+    setRefreshKey((key) => key + 1)
+  }
+  const attendanceValid = (match: ManagerMatch) => match.players.length > 0 && match.players.every((player) =>
+    player.attendanceStatus !== null && ((player.attendanceStatus !== 'attended' && player.attendanceStatus !== 'late' && player.attendanceStatus !== 'player_16') || (isValidStatInput(player.goalsInput) && isValidStatInput(player.assistsInput))))
+  const renderLeaderboard = (title: string, rows: LeaderboardRow[], metric: 'goals' | 'assists') => (
+    <section className="personal-stats-card">
+      <div className="personal-stats-card-heading"><span className="personal-stats-icon">{metric === 'goals' ? '⚽' : '✦'}</span><h3>{title}</h3></div>
+      {rows.length ? <ol className="personal-stats-list">{rows.map((row) => <li key={row.player_id}><span className="personal-stats-rank">{String(row.place).padStart(2, '0')}</span><strong>{row.first_name} {row.last_name}</strong><span className="personal-stats-total">{row.total} {metric === 'goals' ? 'שערים' : 'בישולים'}</span></li>)}</ol> : <p className="personal-stats-empty">עדיין אין נתונים להצגה.</p>}
+    </section>
+  )
+
+  function formatEventTime(value: string) {
+    return new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).format(new Date(value))
+  }
+
+  async function refreshGamePage(weekStart = gamePageWeek) {
+    if (!supabase || !weekStart) return
+    const { data, error } = await supabase.rpc('get_match_game_page', { p_week_start: weekStart })
+    if (error) {
+      setNotice('לא הצלחנו לטעון את עמוד המשחק. נסו לרענן את העמוד.')
+      return
+    }
+    setGamePage(data as MatchGamePage)
+  }
+
+  async function submitGameEvent(action: PendingGameEvent, confirmDuplicate = false) {
+    if (!supabase || !gamePage?.match_id) return
+    setGameActionBusy(true)
+    const { data, error } = await supabase.rpc('add_match_event', {
+      p_match_id: gamePage.match_id,
+      p_scorer_id: action.scorerId,
+      p_assister_id: action.assisterId,
+      p_event_id: action.eventId,
+      p_confirm_duplicate: confirmDuplicate,
+    })
+    setGameActionBusy(false)
+    if (error) {
+      setPendingGameEvent(null)
+      setNotice(error.message.includes('Only registered players') ? 'רק מי שנרשם למשחק יכול לדווח.' : 'לא הצלחנו לרשום את האירוע. בדקו את החיבור ונסו שוב.')
+      await refreshGamePage()
+      return
+    }
+    const result = data as { status?: string; previous_event_at?: string }
+    if (result.status === 'confirmation_required' && result.previous_event_at) {
+      setPendingGameEvent({ ...action, previousAt: result.previous_event_at })
+      return
+    }
+    setPendingGameEvent(null)
+    setShowGoalEventModal(false)
+    await refreshGamePage()
+  }
+
+  async function saveGoalEvent(confirmDuplicate = false) {
+    if (!goalScorerId) return
+    const event = pendingGameEvent ?? { scorerId: goalScorerId, assisterId: goalAssisterId || null, eventId: crypto.randomUUID(), previousAt: '' }
+    await submitGameEvent(event, confirmDuplicate)
+  }
+
+  async function editGameEvent() {
+    if (!supabase || !editingGameEvent || !goalScorerId) return
+    setGameActionBusy(true)
+    const { error } = await supabase.rpc('edit_match_event', {
+      p_event_id: editingGameEvent.id,
+      p_scorer_id: goalScorerId,
+      p_assister_id: goalAssisterId || null,
+    })
+    setGameActionBusy(false)
+    if (error) setNotice('לא הצלחנו לעדכן את האירוע. ייתכן שהמשחק כבר נסגר.')
+    else {
+      setEditingGameEvent(null)
+      setShowGoalEventModal(false)
+      await refreshGamePage()
+    }
+  }
+
+  function openGoalEvent(event?: MatchGameEvent) {
+    setPendingGameEvent(null)
+    setEditingGameEvent(event ?? null)
+    setGoalScorerId(event?.scorer_id ?? '')
+    setGoalAssisterId(event?.assister_id ?? '')
+    setShowGoalEventModal(true)
+  }
+
+  async function cancelGameEvent(event: MatchGameEvent) {
+    if (!supabase || !window.confirm(`לבטל את השער של ${event.scorer_name}?`)) return
+    setGameActionBusy(true)
+    const { error } = await supabase.rpc('cancel_match_event', { p_event_id: event.id })
+    setGameActionBusy(false)
+    if (error) setNotice('לא הצלחנו לבטל את הדיווח. ייתכן שהמשחק כבר נסגר.')
+    else await refreshGamePage()
+  }
+
+  useEffect(() => {
+    if (!showGame) return
+    if (!supabase || !gamePageWeek) {
+      setGamePage(null)
+      setGameLoading(false)
+      return
+    }
+    let active = true
+    let requestPending = false
+    const load = async () => {
+      if (requestPending || document.visibilityState !== 'visible') return
+      requestPending = true
+      const { data, error } = await supabase!.rpc('get_match_game_page', { p_week_start: gamePageWeek })
+      requestPending = false
+      if (!active) return
+      setGameLoading(false)
+      if (error) setNotice('לא הצלחנו לטעון את עמוד המשחק. נסו לרענן את העמוד.')
+      else setGamePage(data as MatchGamePage)
+    }
+    setGameLoading(true)
+    void load()
+    const timer = window.setInterval(() => void load(), 5_000)
+    return () => { active = false; window.clearInterval(timer) }
+  }, [showGame, gamePageWeek, refreshKey])
+
+  return (
+    <main className="page-shell">
+      <div className="preview-note"><span className="preview-dot" />{live ? 'מחובר למסד הנתונים · אזור ההרשמה פעיל' : 'תצוגה מקדימה · ההרשמות נשמרות רק בתצוגה הזו'}</div>
+      <header className="topbar">
+        <a className="brand" href="#home" aria-label="מועדון הכדורגל — עמוד הבית">
+          <span className="brand-mark" aria-hidden="true">⚽</span>
+          <span><strong>המשחק השבועי</strong><small>מועדון הכדורגל שלנו</small></span>
+        </a>
+        <div className="top-actions">
+          <button className="button button-quiet game-toggle" onClick={() => { setShowGame((open) => !open); setShowManager(false); setShowStats(false) }}>{showGame ? 'עמוד ההרשמה' : 'עמוד המשחק'}</button>
+          {profile?.status === 'approved' && <button className="button button-quiet stats-toggle" onClick={() => { setShowStats((open) => !open); setShowManager(false); setShowGame(false) }}>{showStats ? 'עמוד ההרשמה' : 'סטטיסטיקות אישיות'}</button>}
+          {profile?.role === 'manager' && profile.status === 'approved' && <button className="button button-quiet manager-toggle" onClick={() => { setShowManager((open) => !open); setShowStats(false); setShowGame(false) }}>{showManager ? 'עמוד ההרשמה' : 'לוח מנהל'}</button>}
+          {user ? <button className="button button-quiet desktop-join" onClick={signOut}>התנתקות</button> : <>
+            <button className="button button-quiet desktop-join" onClick={() => openAuth('login')}>התחברות</button>
+            <button className="button button-quiet desktop-join" onClick={() => openAuth('join')}>הצטרפות למועדון</button>
+          </>}
+          {user
+            ? <button className="button button-quiet mobile-menu" aria-label="התנתקות" onClick={signOut}>יציאה</button>
+            : <>
+              <button className="button button-quiet mobile-menu" onClick={() => openAuth('login')}>התחברות</button>
+              <button className="button button-quiet mobile-menu" aria-label="הצטרפות למועדון" onClick={() => openAuth('join')}>הצטרפות</button>
+            </>}
+        </div>
+      </header>
+
+      {showGame && <section className="match-game-panel">
+        <span className="section-kicker">עדכון בזמן אמת</span>
+        <h2>עמוד המשחק</h2>
+        {gameLoading && <p className="match-game-message">טוען את נתוני המשחק…</p>}
+        {!gameLoading && !gamePage && <p className="match-game-message">לא נמצאו נתוני משחק להצגה.</p>}
+        {!gameLoading && gamePage && (gamePage.status === 'not_created' || gamePage.status === 'signup') && <p className="match-game-message">נתוני המשחק ייטענו קרוב יותר למשחק.</p>}
+        {!gameLoading && gamePage && gamePage.status === 'selected' && !gamePage.game_open && <p className="match-game-message">ההרכב נקבע. עדכוני המשחק ייפתחו ביום שני {formatWeekDate(gamePage.week_start, 1)} בשעה 20:45.</p>}
+        {!gameLoading && gamePage && (gamePage.status === 'selected' || gamePage.status === 'completed') && <>
+          <div className="match-game-heading"><h3>יום שני {formatWeekDate(gamePage.week_start, 1)}</h3><span className={gamePage.game_open ? 'match-game-live' : gamePage.status === 'completed' ? 'match-game-closed' : 'match-game-upcoming'}>{gamePage.game_open ? 'המשחק פתוח לעדכונים' : gamePage.status === 'completed' ? 'המשחק הסתיים' : 'המשחק טרם התחיל'}</span></div>
+          {gamePage.can_report && <div className="match-game-actions match-game-goal-action"><button type="button" className="game-event-goal" disabled={gameActionBusy} onClick={() => openGoalEvent()}>נכבש גול</button></div>}
+          {!gamePage.can_report && gamePage.game_open && user && <p className="match-game-hint">אפשר לדווח רק מחשבון של שחקן שנרשם למשחק.</p>}
+          {!user && gamePage.game_open && <p className="match-game-hint">התחברו עם חשבון שנרשם למשחק כדי להוסיף אירועים.</p>}
+          {gamePage.events.some((event) => event.event_type === 'goal') && <section className="match-game-summary"><div className="list-heading"><h3>סיכום המשחק · יום שני {formatWeekDate(gamePage.week_start, 1)}</h3></div><div className="personal-stats-grid">{renderLeaderboard('מלך השערים', gameGoalLeaderboard, 'goals')}{renderLeaderboard('מלך הבישולים', gameAssistLeaderboard, 'assists')}</div></section>}
+          {(gamePage.game_open || gamePage.status === 'completed') && <div className="match-game-history"><div className="list-heading"><h3>אירועי המשחק</h3><span>{gamePage.events.length} אירועים</span></div>
+            {gamePage.events.length ? <ol>{gamePage.events.map((event) => <li key={event.id}><span className="match-event-description">{event.event_type === 'assist' ? `בישול של ${event.scorer_name}` : `שער ל${event.scorer_name} · ${event.assister_name ? `בישל ${event.assister_name}` : 'ללא מבשל'}`}</span><span className="match-event-meta">דווח בשעה {formatEventTime(event.created_at)} על ידי {event.reported_by}{event.edited_by ? ` · נערך על ידי ${event.edited_by}` : ''}</span>{gamePage.is_manager && gamePage.game_open && event.event_type === 'goal' && <><button type="button" className="match-event-edit" disabled={gameActionBusy} onClick={() => openGoalEvent(event)}>עריכה</button><button type="button" className="match-event-cancel" disabled={gameActionBusy} onClick={() => void cancelGameEvent(event)}>בטל דיווח</button></>}</li>)}</ol> : <p className="match-game-message">עדיין לא נרשמו אירועים.</p>}
+          </div>}
+        </>}
+      </section>}
+
+      {!showManager && !showStats && !showGame && <>
+        <section className="hero" id="home">
+          <div className="hero-copy">
+            <div className="eyebrow"><span className="live-dot" /> {registrationOpen ? 'ההרשמה פתוחה עכשיו' : nextSignupBoundary.isPreparingSignup ? 'ההרשמה נפתחת ביום ראשון ב־09:00' : 'ההרשמה השבועית נסגרה'}</div>
+            <h1>נתראה<br /><em>על הדשא.</em></h1>
+            <p className="intro">משחק טוב מתחיל בקבוצה טובה. שריינו מקום למשחק השבועי שלנו.</p>
+            <div className="hero-meta">
+              <div className="meta-item"><span className="meta-icon">◷</span><span><small>{displayedSignupBoundary.label}</small><strong>{displayedSignupBoundary.date} · {displayedSignupBoundary.time}</strong></span></div>
+              <div className="meta-item"><span className="meta-icon">⌖</span><span><small>מיקום המשחק</small><strong>גינות שומרון</strong></span></div>
+            </div>
+            <div className="weather-forecast" aria-label={`תחזית מזג האוויר למשחק ביום שני ${weatherDate ? formatWeekDate(weatherDate) : ''}`}>
+              <div className="weather-heading">
+                <span className="weather-heading-icon" aria-hidden="true">☁</span>
+                <span><strong>תחזית למשחק</strong><small>יום שני {weatherDate ? formatWeekDate(weatherDate) : ''} · 23:00–21:00</small></span>
+              </div>
+              {weatherLoading && <p className="weather-message">טוען תחזית…</p>}
+              {weatherUnavailable && <p className="weather-message">התחזית לא זמינה כרגע.</p>}
+              {weatherForecast && <div className="weather-hours">
+                {weatherForecast.hours.map((hour) => <div className="weather-hour" key={hour.time}>
+                  <span className="weather-hour-time" dir="ltr">{hour.time}</span>
                   <strong>{hour.temperature}°</strong>
                   <span className="weather-hour-condition"><i aria-hidden="true">{getWeatherIcon(hour.weatherCode)}</i>{getWeatherDescription(hour.weatherCode)}</span>
                   <span className="weather-wind">{hour.windSpeed === null ? 'נתוני רוח לא זמינים' : `רוח ${hour.windSpeed} קמ״ש (${getWindStrength(hour.windSpeed)})`}</span>
@@ -657,17 +1191,40 @@ function App() {
       {showJoin && <div className="modal-backdrop" role="presentation" onClick={() => setShowJoin(false)}>
         <section className="join-modal" role="dialog" aria-modal="true" aria-labelledby="join-title" onClick={(event) => event.stopPropagation()}>
           <button className="modal-close" aria-label="סגירה" onClick={() => setShowJoin(false)}>×</button>
-          {requestSent ? <div className="success-state"><span>✓</span><h2 id="join-title">{authMode === 'login' ? 'תצוגת התחברות' : live ? 'הבקשה התקבלה' : 'בקשת ההצטרפות התקבלה'}</h2><p>{authMode === 'login' ? 'התחברות תופעל לאחר חיבור הפרויקט למסד הנתונים.' : live ? needsEmailConfirmation ? 'שלחנו קישור אימות לאימייל. אחרי האימות, מנהל המועדון יאשר את הבקשה.' : 'מנהל המועדון יעבור על הבקשה לפני שתוכל להירשם למשחק.' : 'זו תצוגה מקדימה. חיבור למסד הנתונים ישמור את בקשת ההצטרפות ויעביר אותה למנהל.'}</p><button className="button button-primary" onClick={() => setShowJoin(false)}>הבנתי</button></div> : <>
+          {requestSent ? <div className="success-state"><span>✓</span><h2 id="join-title">{authMode === 'login' ? 'תצוגת התחברות' : live ? 'הבקשה התקבלה' : 'בקשת ההצטרפות התקבלה'}</h2><p>{authMode === 'login' ? 'התחברות תופעל לאחר חיבור הפרויקט למסד הנתונים.' : live ? needsEmailConfirmation ? 'שלחנו קישור אימות לאימייל. אחרי האימות, מנהל המועדון יאשר את הבקשה.' : 'מנהל המועדון יעבור על הבקשה לפני שתוכל להירשם למשחק.' : 'זו תצוגה מקדימה. חיבור למסד הנתונים ישמור את בקשת ההצטרפות ויעביר אותה למנהל.'}</p><button className="button button-primary" onClick={() => setShowJoin(false)}>הבנתי</button></div>
+          : authStep === 'reset-email-sent' ? <div className="success-state"><span>✓</span><h2 id="join-title">בדקו את האימייל</h2><p>אם קיים חשבון עם הכתובת הזו, נשלח אליו קישור לאיפוס הסיסמה.</p><button className="button button-primary" onClick={() => { setAuthStep('credentials'); setFormError('') }}>חזרה להתחברות</button></div>
+          : authStep === 'password-updated' ? <div className="success-state"><span>✓</span><h2 id="join-title">הסיסמה עודכנה</h2><p>אפשר להמשיך לאתר עם הסיסמה החדשה.</p><button className="button button-primary" onClick={() => { setShowJoin(false); setAuthStep('credentials') }}>המשך לאתר</button></div>
+          : authStep === 'choose-password' ? <>
+            <span className="section-kicker">אבטחת החשבון</span><h2 id="join-title">בחירת סיסמה חדשה</h2>
+            <p className="modal-intro">בחרו סיסמה חדשה באורך 8 תווים לפחות.</p>
+            <form onSubmit={updateRecoveredPassword}>
+              <label>סיסמה חדשה<input required type="password" minLength={8} autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="לפחות 8 תווים" dir="ltr" /></label>
+              <label>אימות סיסמה<input required type="password" minLength={8} autoComplete="new-password" value={passwordConfirmation} onChange={(event) => setPasswordConfirmation(event.target.value)} placeholder="הקלידו שוב את הסיסמה" dir="ltr" /></label>
+              {formError && <p className="form-error" role="alert">{formError}</p>}
+              <button className="button button-primary modal-submit" type="submit" disabled={busy}>{busy ? 'מעדכנים…' : 'עדכון סיסמה'}</button>
+            </form>
+          </>
+          : authStep === 'forgot-password' ? <>
+            <span className="section-kicker">שחזור גישה</span><h2 id="join-title">איפוס סיסמה</h2>
+            <p className="modal-intro">נשלח קישור לאיפוס לכתובת האימייל של החשבון.</p>
+            <form onSubmit={requestPasswordReset}>
+              <label>כתובת אימייל<input required type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="name@example.com" dir="ltr" /></label>
+              {formError && <p className="form-error" role="alert">{formError}</p>}
+              <button className="button button-primary modal-submit" type="submit" disabled={busy}>{busy ? 'שולחים…' : 'שליחת קישור איפוס'}</button>
+              <button className="switch-auth" type="button" onClick={() => { setAuthStep('credentials'); setFormError('') }}>חזרה להתחברות</button>
+            </form>
+          </> : <>
             <span className="section-kicker">{authMode === 'join' ? 'ברוכים הבאים לקבוצה' : 'טוב לראות אותך שוב'}</span><h2 id="join-title">{authMode === 'join' ? 'בקשת הצטרפות' : 'התחברות'}</h2>
             <p className="modal-intro">{authMode === 'join' ? 'מלאו את הפרטים. מנהל המועדון יאשר את הבקשה לפני ההרשמה הראשונה.' : 'התחברו לחשבון המאושר כדי לנהל את ההרשמה השבועית.'}</p>
             <form onSubmit={submitAuth}>
               {authMode === 'join' && <><label>שם פרטי<input required value={firstName} onChange={(event) => setFirstName(event.target.value)} placeholder="למשל, עידו" /></label><label>שם משפחה<input required value={lastName} onChange={(event) => setLastName(event.target.value)} placeholder="למשל, ישראלי" /></label></>}
               <label>כתובת אימייל<input required type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="name@example.com" dir="ltr" /></label>
-              <label>סיסמה<input required type="password" minLength={8} value={password} onChange={(event) => setPassword(event.target.value)} placeholder="לפחות 8 תווים" dir="ltr" /></label>
+              <label>סיסמה<input required type="password" minLength={8} autoComplete={authMode === 'login' ? 'current-password' : 'new-password'} value={password} onChange={(event) => setPassword(event.target.value)} placeholder="לפחות 8 תווים" dir="ltr" /></label>
               {authMode === 'join' && <label className="check-label"><input required type="checkbox" checked={community} onChange={(event) => setCommunity(event.target.checked)} /><span>נרשמתי במתנ״ס</span></label>}
               {formError && <p className="form-error" role="alert">{formError}</p>}
               <button className="button button-primary modal-submit" type="submit" disabled={busy}>{busy ? 'רק רגע…' : authMode === 'join' ? 'שליחת בקשת הצטרפות' : 'התחברות'}</button>
-              <button className="switch-auth" type="button" onClick={() => { setAuthMode(authMode === 'join' ? 'login' : 'join'); setFormError('') }}>{authMode === 'join' ? 'כבר יש לך חשבון? התחברות' : 'חדש במועדון? בקשת הצטרפות'}</button>
+              {authMode === 'login' && <button className="switch-auth" type="button" onClick={() => { setAuthStep('forgot-password'); setPassword(''); setFormError('') }}>שכחתי סיסמה</button>}
+              <button className="switch-auth" type="button" onClick={() => { setAuthMode(authMode === 'join' ? 'login' : 'join'); setAuthStep('credentials'); setFormError('') }}>{authMode === 'join' ? 'כבר יש לך חשבון? התחברות' : 'חדש במועדון? בקשת הצטרפות'}</button>
               {authMode === 'join' && <p className="form-footnote">הבקשה תמתין לאישור מנהל לפני יצירת חשבון פעיל.</p>}
             </form>
           </>}
